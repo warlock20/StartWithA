@@ -24,7 +24,7 @@ builder = "dockerfile"
 # allowance covers. --max-tasks-per-child recycles a child periodically:
 # every task builds a fresh app via create_app() and nothing disposes the
 # SQLAlchemy engine, so a long-lived child accumulates connection pools.
-startCommand = "./docker-entrypoint.sh celery -A celery_app worker --loglevel=info --concurrency=2 --max-tasks-per-child=20"
+startCommand = "./docker-entrypoint.sh celery -A celery_app worker --loglevel=info --concurrency=1 --max-tasks-per-child=20"
 
 # No healthcheckPath — this service serves no HTTP.
 restartPolicyType = "ON_FAILURE"
