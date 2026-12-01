@@ -28,6 +28,19 @@ export function isHeld(row) {
   return !!state && state.key === 'held';
 }
 
+// Whether the row still waits for review in this list. A decision here
+// settles it. So does a kill anywhere else -- another country's list, the
+// idea inbox, research -- once the row is linked to that company (by ISIN,
+// decision or confirmed match): the badge already reads "Killed ...", and the
+// queue must agree with it. Nothing is written; reopening the company puts the
+// row back, because the state is derived on read. Live states (held,
+// researching, ...) stay pending: they still get the Inbox/Skip offer.
+export function isPending(row) {
+  if (!row || row.decision) return false;
+  var state = displayState(row);
+  return !(state && state.is_dead);
+}
+
 // The label the badge actually shows. The stored decision can contradict it
 // (a row marked "inbox" whose company was later killed), so anything that
 // reads the row's status for the user — badge text, sorting — goes through
