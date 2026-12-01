@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { displayState, isHeld } from './rowState';
+import { displayState, isHeld, isPending } from './rowState';
 
 /**
  * FocusMode — single-company decision view with UP NEXT sidebar.
@@ -25,10 +25,8 @@ export function FocusMode({ companies, onOpenInbox, onOpenKill, disabled, isAdmi
   var [skippedIds, setSkippedIds] = useState([]);
   var stateRef = useRef({});
 
-  // Pending = companies without a decision
-  var pending = companies.filter(function (c) {
-    return !c.decision;
-  });
+  // Pending = not decided here, and not killed elsewhere (see isPending)
+  var pending = companies.filter(isPending);
 
   // Available = pending minus temporarily skipped
   var available = pending.filter(function (c) {

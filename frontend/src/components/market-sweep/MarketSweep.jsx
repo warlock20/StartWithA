@@ -7,7 +7,7 @@ import { InboxThesisModal } from './InboxThesisModal';
 import { AlphabetProgress } from './AlphabetProgress';
 import { SessionTracker } from './SessionTracker';
 import { FocusMode } from './FocusMode';
-import { displayState, isHeld, statusLabel } from './rowState';
+import { displayState, isHeld, isPending, statusLabel } from './rowState';
 
 function escapeHtml(str) {
   if (!str) return '';
@@ -450,7 +450,7 @@ export function MarketSweep({ sectors, sweepId, isAdmin }) {
     const d = decisionFilter;
     tableRef.current.setFilter(function (data) {
       const decisionMatch =
-        d === 'all' || (d === 'pending' && !data.decision) || data.decision === d;
+        d === 'all' || (d === 'pending' && isPending(data)) || data.decision === d;
       const searchMatch =
         !s ||
         data.company_name.toLowerCase().includes(s) ||
