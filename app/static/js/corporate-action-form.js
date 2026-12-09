@@ -19,6 +19,8 @@
     var priceInput = $('price_per_share');
     var pctInput = $('cost_allocation_pct');
     var zeroCostYes = $('zero_cost_yes');
+    var carryOverYes = $('carry_over_yes');
+    var priceCol = $('price_col');
     var sdPrice = $('sd_price_per_share');
     var sourceShares = parseInt(form.dataset.sourceShares || '0', 10) || 0;
     // The server rendered sourceShares for this company and date. If either
@@ -61,6 +63,11 @@
             if (isCashOnly) { setInputsDisabled(targetFields, true); }
         }
         if (sdPrice) { sdPrice.disabled = sdPrice.disabled || (zeroCostYes && zeroCostYes.checked); }
+        // Carrying the cost over needs no closing price
+        if (priceCol && type === 'MERGER' && !isCashOnly && carryOverYes && carryOverYes.checked) {
+            priceCol.style.display = 'none';
+            setInputsDisabled(priceCol, true);
+        }
         updateCurrencyLabels();
     }
 
@@ -98,6 +105,11 @@
             .catch(function () { return null; });
     }
 
+    // The lookup returns a raw float (4.359000205993652); show it to 4 decimals.
+    function roundPrice(price) {
+        return String(Math.round(price * 10000) / 10000);
+    }
+
     function prefillRatioShares() {
         var ratio = parseFloat(ratioInput && ratioInput.value);
         if (typeSelect.value !== 'MERGER' || !(ratio > 0) || !sourceShares) { return; }
@@ -112,7 +124,7 @@
         var targetPromise = fetchPrice(targetTickerValue(), on);
         if (type === 'MERGER') {
             targetPromise.then(function (price) {
-                if (price !== null) { autoFill(priceInput, String(price)); }
+                if (price !== null) { autoFill(priceInput, roundPrice(price)); }
             });
         } else {
             Promise.all([targetPromise, fetchPrice(sourceInfo().ticker, on)]).then(function (prices) {
@@ -133,6 +145,9 @@
             r.addEventListener('change', function () { if (sdPrice) { sdPrice.disabled = zeroCostYes.checked; } });
         });
     }
+    form.querySelectorAll('input[name="carry_over_cost"]').forEach(function (r) {
+        r.addEventListener('change', applyType);
+    });
     if (sourceField && sourceField.tagName === 'SELECT') { sourceField.addEventListener('change', updateCurrencyLabels); }
     if (ratioInput) { ratioInput.addEventListener('input', prefillRatioShares); }
     if (targetSelect) { targetSelect.addEventListener('change', updateCurrencyLabels); }

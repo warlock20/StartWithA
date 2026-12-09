@@ -102,6 +102,17 @@
                                        value="{{ form.target_ticker }}" placeholder="e.g. RIG">
                             </div>
                         </div>
+                        <div class="mb-3" data-types="MERGER">
+                            <label class="form-label fw-semibold d-block">Cost of the new shares</label>
+                            <div class="form-check">
+                                <input class="form-check-input" type="radio" name="carry_over_cost" id="carry_over_yes" value="1" {% if form.carry_over_cost == '1' %}checked{% endif %}>
+                                <label class="form-check-label" for="carry_over_yes">Carry over the cost of the old shares (tax-free exchange, as most brokers show it)</label>
+                            </div>
+                            <div class="form-check">
+                                <input class="form-check-input" type="radio" name="carry_over_cost" id="carry_over_no" value="" {% if form.carry_over_cost != '1' %}checked{% endif %}>
+                                <label class="form-check-label" for="carry_over_no">Market value on the date (books a gain or loss on the old shares)</label>
+                            </div>
+                        </div>
                         <div class="row">
                             <div class="col-md-4 mb-3" data-types="MERGER">
                                 <label for="ratio" class="form-label fw-semibold">Ratio (new shares per old share, optional)</label>
@@ -110,8 +121,8 @@
                             <div class="col-md-4 mb-3">
                                 {{ field('shares_received', 'Shares received', '1') }}
                             </div>
-                            <div class="col-md-4 mb-3" data-types="MERGER">
-                                {{ field('price_per_share', "New company's closing price on the date", '0.0001', 'In the new company\'s currency; filled in automatically when available.') }}
+                            <div class="col-md-4 mb-3" data-types="MERGER" id="price_col">
+                                {{ field('price_per_share', "New company's closing price on the date", 'any', 'In the new company\'s currency; filled in automatically when available.') }}
                             </div>
                         </div>
                     </div>
@@ -156,7 +167,7 @@
                                 <input class="form-check-input" type="radio" name="zero_cost" id="zero_cost_yes" value="1" {% if form.zero_cost == '1' %}checked{% endif %}>
                                 <label class="form-check-label" for="zero_cost_yes">Zero cost</label>
                             </div>
-                            <input type="number" class="form-control mt-2" id="sd_price_per_share" name="sd_price_per_share" step="0.0001" min="0" placeholder="Booked value per share" value="{{ form.sd_price_per_share }}">
+                            <input type="number" class="form-control mt-2" id="sd_price_per_share" name="sd_price_per_share" step="any" min="0" placeholder="Booked value per share" value="{{ form.sd_price_per_share }}">
                         </div>
                     </div>
                 </div>

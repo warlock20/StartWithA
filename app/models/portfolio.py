@@ -93,6 +93,10 @@ class CorporateAction(db.Model):
     target_company_id = db.Column(db.Integer, db.ForeignKey('company.id'), nullable=True)
     ratio = db.Column(db.Numeric(12, 6), nullable=True)
     cost_allocation_pct = db.Column(db.Numeric(6, 3), nullable=True)
+    # Merger with shares: True books the new shares at the cost of the old ones (a
+    # tax-free exchange, as most brokers show it); False books them at market value
+    # on the effective date and realizes the gain on the old shares.
+    carry_over_cost = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
     notes = db.Column(db.Text, nullable=True)
     created_at = db.Column(db.DateTime, default=now_utc, nullable=False)
     updated_at = db.Column(db.DateTime, default=now_utc, onupdate=now_utc, nullable=False)
