@@ -58,12 +58,13 @@ class CorporateActionInput:
     target_company_id: Optional[int] = None
     target_ticker: Optional[str] = None   # used when target_company_id is None (merger/spin-off)
     shares_received: Optional[int] = None
-    price_per_share: Optional[Decimal] = None   # merger: B close; stock dividend: booked value
+    price_per_share: Optional[Decimal] = None   # merger: B close (unused with carry_over_cost); stock dividend: booked value
     cash_received: Decimal = Decimal('0')
     fees: Decimal = Decimal('0')
     ratio: Optional[Decimal] = None       # merger: informational; split: required
     cost_allocation_pct: Optional[Decimal] = None   # spin-off: required, 0 < pct < 100
     zero_cost: bool = False               # stock dividend only
+    carry_over_cost: bool = False         # merger with shares: B's shares take A's cost, no gain on A
     notes: str = ''
 
 
@@ -116,8 +117,10 @@ def _validate_input(data: CorporateActionInput) -> None:
         if has_target:
             if shares < 1:
                 raise CorporateActionError('Shares received must be at least 1.')
-            if data.price_per_share is None or data.price_per_share <= 0:
+            if not data.carry_over_cost and (data.price_per_share is None or data.price_per_share <= 0):
                 raise CorporateActionError("Enter the new company's closing price on the effective date.")
+        elif data.carry_over_cost:
+            raise CorporateActionError('A cash-only takeover has no new shares to carry the cost over to.')
         elif (data.cash_received or ZERO) <= 0:
             raise CorporateActionError('A cash-only takeover needs the cash received.')
     elif kind == 'SPINOFF':
@@ -228,7 +231,16 @@ def _build_legs(user: User, data: CorporateActionInput, action: CorporateAction,
         legs = []
         if target is not None:
             rate_b = _rate(rates, target)
-            value = _cents(data.shares_received * data.price_per_share * rate_b)
+            if data.carry_over_cost:
+                # Tax-free exchange: A's whole cost moves to B, so only the cash is a gain.
+                value = _cents(fifo_state_on(source.id, user.id, on).total_cost)
+                if value <= 0:
+                    raise CorporateActionError(
+                        f'{source.ticker_symbol} has no cost basis on {on.isoformat()} to carry over.')
+                b_price = value / rate_b / data.shares_received
+            else:
+                b_price = data.price_per_share
+                value = _cents(data.shares_received * b_price * rate_b)
         cash_base = _cents(cash * rate_a)
         out_price_base = (value + cash_base) / a_shares
         out = _leg(user, action, source, 'MERGER_OUT', a_shares, rate_a,
@@ -236,7 +248,7 @@ def _build_legs(user: User, data: CorporateActionInput, action: CorporateAction,
         legs.append(out)
         if target is not None:
             legs.append(_leg(user, action, target, 'MERGER_IN', data.shares_received, rate_b,
-                             data.price_per_share, value))
+                             b_price, value))
         return legs
 
     if data.action_type == 'SPINOFF':
@@ -354,6 +366,7 @@ def _apply(user: User, data: CorporateActionInput, action_id: Optional[int], rat
     action.target_company_id = target.id if target is not None else None
     action.ratio = data.ratio
     action.cost_allocation_pct = data.cost_allocation_pct if data.action_type == 'SPINOFF' else None
+    action.carry_over_cost = bool(data.carry_over_cost and data.action_type == 'MERGER' and target is not None)
     action.notes = (data.notes or '').strip() or None
     db.session.flush()
 

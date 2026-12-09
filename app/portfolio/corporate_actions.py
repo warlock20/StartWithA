@@ -92,6 +92,7 @@ def _parse_input(form) -> CorporateActionInput:
         ratio=ratio,
         cost_allocation_pct=_decimal(form, 'cost_allocation_pct') if kind == 'SPINOFF' else None,
         zero_cost=form.get('zero_cost') == '1',
+        carry_over_cost=kind == 'MERGER' and form.get('carry_over_cost') == '1',
         notes=(form.get('notes') or '').strip(),
     )
 
@@ -126,6 +127,7 @@ def _form_from_action(action: CorporateAction) -> dict:
         else f'{action.cost_allocation_pct.normalize():f}',
         'notes': action.notes or '',
         'zero_cost': '',
+        'carry_over_cost': '1' if action.carry_over_cost else '',
     }
     ratio = '' if action.ratio is None else f'{action.ratio.normalize():f}'
     if action.action_type == 'SPLIT':
@@ -142,6 +144,9 @@ def _form_from_action(action: CorporateAction) -> dict:
         if action.action_type == 'STOCK_DIVIDEND' and received.corporate_value_base == 0:
             form['zero_cost'] = '1'
             form['sd_price_per_share'] = ''
+        if action.carry_over_cost:
+            # The leg's price is the carried cost, not a closing price
+            form['price_per_share'] = ''
     carrier = next((leg for leg in action.legs if (leg.cash_amount or 0) or (leg.fees or 0)), None)
     form['cash_received'] = _fmt(carrier.cash_amount or 0) if carrier else ''
     form['fees'] = _fmt(carrier.fees or 0) if carrier else ''
@@ -180,6 +185,7 @@ def _handle(action=None):
     """Shared by new and edit: preview re-renders, save redirects, errors re-render."""
     form = {k: request.form.get(k, '') for k in TEXT_FIELDS}
     form['zero_cost'] = '1' if request.form.get('zero_cost') == '1' else ''
+    form['carry_over_cost'] = '1' if request.form.get('carry_over_cost') == '1' else ''
     user = current_user._get_current_object()
     action_id = action.id if action else None
     try:
@@ -206,7 +212,7 @@ def new_corporate_action():
         return _handle()
     form = {k: '' for k in TEXT_FIELDS}
     form.update(action_type='MERGER', effective_date=now_utc().date().isoformat(),
-                source_company_id=request.args.get('company_id', ''), zero_cost='')
+                source_company_id=request.args.get('company_id', ''), zero_cost='', carry_over_cost='1')
     return _render_form(form)
 
 
