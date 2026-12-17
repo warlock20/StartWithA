@@ -414,6 +414,7 @@ document.addEventListener('DOMContentLoaded', function() {
             notes.push('Held through trigger since ' + rule.held_since_display +
                 (rule.hold_reason ? ': ' + rule.hold_reason : ''));
         }
+        if (rule.selling) notes.push('Sell pending: decided to sell, not sold yet');
         if (rule.ignored) notes.push('No response for ' + rule.ignored_days + ' day' + (rule.ignored_days === 1 ? '' : 's'));
         notes.forEach(function(note) { item.appendChild(el('p', 'hub-rule-note', note)); });
         return item;

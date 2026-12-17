@@ -211,6 +211,10 @@
                             value="{% if form_data %}{{ form_data.date }}{% endif %}" required>
                     </div>
 
+                    <!-- Sell pending: a note on a SELL, a warning on a BUY (filled in by JS) -->
+                    <div id="sell-intent-note" class="alert mb-3" role="status" hidden></div>
+                    <script type="application/json" id="sell-intent-notes">{{ sell_intent_notes | tojson }}</script>
+
                     <div class="row">
                         <!-- Quantity -->
                         <div class="col-md-6 mb-3">
@@ -703,6 +707,25 @@
     document.querySelectorAll('input[name="type"]').forEach(radio => {
         radio.addEventListener('change', updateLabels);
     });
+
+    // A pending sell decision on the chosen company: a note on a SELL, a warning on a BUY
+    const sellIntentNotes = JSON.parse(document.getElementById('sell-intent-notes').textContent || '{}');
+    function updateSellIntentNote() {
+        const box = document.getElementById('sell-intent-note');
+        const checked = document.querySelector('input[name="type"]:checked');
+        const notes = sellIntentNotes[document.getElementById('company_id').value];
+        const type = checked ? checked.value : '';
+        const text = notes ? (type === 'SELL' ? notes.sell : type === 'BUY' ? notes.buy : '') : '';
+        box.hidden = !text;
+        box.textContent = text;
+        box.classList.toggle('alert-info', type === 'SELL');
+        box.classList.toggle('alert-warning', type === 'BUY');
+    }
+    document.getElementById('company_id').addEventListener('change', updateSellIntentNote);
+    document.querySelectorAll('input[name="type"]').forEach(radio => {
+        radio.addEventListener('change', updateSellIntentNote);
+    });
+    document.addEventListener('DOMContentLoaded', updateSellIntentNote);
 
     // Initialize on page load
     document.addEventListener('DOMContentLoaded', function () {

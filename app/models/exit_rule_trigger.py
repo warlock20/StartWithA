@@ -26,9 +26,10 @@ class ExitRuleTrigger(db.Model):
     """One episode of a must-exit rule going from intact to at_risk or triggered (#437).
 
     AIInsight rows are the check history; the episode holds the user's response
-    (sold, held, ignored). A non-null sold_pct means the position was trimmed
-    or exited; it is kept when a later hold sets response to 'held'. Datetimes are naive UTC. No relationships: the database
-    cascades deletes (ondelete='CASCADE').
+    (sold, held, ignored, or selling while a sell intent is live). A non-null sold_pct
+    means the position was trimmed or exited; it is kept when a later hold sets response
+    to 'held'. Datetimes are naive UTC. No relationships: the database cascades deletes
+    (ondelete='CASCADE').
     """
     __tablename__ = 'exit_rule_trigger'
 
@@ -42,7 +43,7 @@ class ExitRuleTrigger(db.Model):
     current_status = db.Column(db.String(10), nullable=False)
     price_at_open = db.Column(db.Numeric(14, 4), nullable=True)
     price_currency = db.Column(db.String(3), nullable=True)
-    response = db.Column(db.String(10), nullable=False, default='pending')  # pending, sold, held, ignored
+    response = db.Column(db.String(10), nullable=False, default='pending')  # pending, sold, held, ignored, selling
     responded_at = db.Column(db.DateTime, nullable=True)
     hold_entry_id = db.Column(db.Integer, db.ForeignKey('journal_entry.id', ondelete='SET NULL'), nullable=True)
     held_at = db.Column(db.DateTime, nullable=True)

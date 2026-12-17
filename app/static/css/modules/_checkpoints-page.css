@@ -20,6 +20,12 @@
     color: var(--warning-600);
 }
 
+/* A pending sale is not a problem: blue, not amber */
+.checkpoints-page .portfolio-metric-icon.cp-tone-info {
+    background: var(--info-50);
+    color: #1d4ed8;
+}
+
 /* Shared bits */
 .cp-panel {
     background: var(--background-white);
@@ -140,6 +146,13 @@ h3.cp-ticker {
 .cp-kind--needs_look {
     background: var(--primary-100);
     color: var(--primary-700);
+}
+
+.cp-pill--selling,
+.cp-rule--selling,
+.cp-kind--sell_review {
+    background: var(--info-50);
+    color: #1d4ed8;
 }
 
 .cp-pill--held,
@@ -551,6 +564,269 @@ h3.cp-ticker {
 .cp-not-held-row {
     padding: var(--space-sm) 0;
     border-top: 1px solid var(--border-subtle);
+}
+
+/* Sell pending: block on the card, Decide to sell form */
+.cp-sell {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: var(--space-md);
+    border: 1px solid #bfdbfe;
+    border-radius: var(--radius-md);
+    background: #f8fbff;
+}
+
+.cp-sell-head,
+.cp-sell-progress {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: var(--space-sm);
+}
+
+.cp-sell-since {
+    font-size: var(--font-size-sm);
+    color: var(--gray-600);
+}
+
+.cp-sell-since strong {
+    font-size: 15px;
+    color: var(--gray-900);
+}
+
+.cp-sell-bar {
+    position: relative;
+    height: 8px;
+    border-radius: var(--radius-pill);
+    background: var(--gray-200);
+    overflow: hidden;
+}
+
+.cp-sell-bar-fill {
+    height: 100%;
+    background: var(--info-600);
+}
+
+.cp-sell-bar-target {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: var(--gray-900);
+}
+
+.cp-sell-progress {
+    margin-top: 6px;
+    font-size: 13px;
+    color: var(--gray-600);
+}
+
+.cp-sell-sold {
+    font-weight: 600;
+    color: var(--gray-900);
+}
+
+.cp-mono {
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    color: var(--gray-900);
+}
+
+.cp-sell-facts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+    gap: 12px;
+    font-size: var(--font-size-sm);
+}
+
+.cp-fact-label {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--gray-500);
+}
+
+.cp-fact-note {
+    font-size: 12px;
+    color: var(--gray-500);
+}
+
+.cp-sell-notes {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--gray-600);
+}
+
+.cp-sell-note-label {
+    font-weight: 600;
+    color: var(--gray-700);
+}
+
+.cp-sell-over {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-sm);
+    padding: 12px;
+    border-radius: var(--radius-md);
+    background: var(--warning-50);
+    color: var(--warning-800);
+    font-size: var(--font-size-sm);
+    font-weight: 600;
+}
+
+.cp-sell-over .cp-hold-buttons {
+    justify-content: flex-start;
+}
+
+.cp-sell-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-sm);
+}
+
+.cp-text-danger {
+    min-height: 40px;
+    padding: 0 var(--space-sm);
+    border: none;
+    background: transparent;
+    color: var(--danger-600);
+    font-size: var(--font-size-sm);
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.cp-btn-sell.action-btn {
+    border-color: #93c5fd;
+    color: #1d4ed8;
+}
+
+.cp-btn-danger.action-btn {
+    border-color: var(--danger-600);
+    background: var(--danger-600);
+    color: #ffffff;
+}
+
+.cp-sell-form {
+    flex: 1 1 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: var(--space-md);
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-md);
+    background: var(--background-white);
+}
+
+.cp-sell-form[hidden] {
+    display: none;
+}
+
+.cp-sell-form-title {
+    margin: 0;
+    font-size: var(--font-size-base);
+    font-weight: 700;
+    color: var(--gray-900);
+}
+
+.cp-field-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+    gap: 12px;
+}
+
+.cp-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--gray-700);
+}
+
+.cp-field[hidden] {
+    display: none;
+}
+
+.cp-field input,
+.cp-field select,
+.cp-field textarea {
+    min-height: 40px;
+    padding: 6px 10px;
+    border: 1px solid var(--border-medium);
+    border-radius: var(--radius-md);
+    font-family: inherit;
+    font-size: var(--font-size-sm);
+    font-weight: 400;
+    color: var(--gray-900);
+    background: var(--background-white);
+}
+
+.cp-field-label {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--gray-700);
+}
+
+.cp-field-help {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--gray-500);
+}
+
+.cp-amount {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-sm);
+    margin-top: 4px;
+}
+
+.cp-amount-btn {
+    min-height: 40px;
+    padding: 0 16px;
+    border: 1px solid var(--border-medium);
+    border-radius: var(--radius-md);
+    background: var(--background-white);
+    color: var(--gray-600);
+    font-size: var(--font-size-sm);
+    font-weight: 500;
+    cursor: pointer;
+}
+
+.cp-amount-btn[aria-pressed="true"] {
+    border-color: #1d4ed8;
+    background: var(--info-50);
+    color: #1d4ed8;
+    font-weight: 600;
+}
+
+.cp-trim-pct {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    font-size: var(--font-size-sm);
+    color: var(--gray-600);
+}
+
+.cp-trim-pct[hidden] {
+    display: none;
+}
+
+.cp-trim-pct input {
+    width: 80px;
+    min-height: 40px;
+    padding: 6px 10px;
+    border: 1px solid var(--border-medium);
+    border-radius: var(--radius-md);
 }
 
 /* Phone */

@@ -26,6 +26,7 @@ from app.utils.decorators import json_errors, require_feature
 
 from app.services.checkpoints_page import CheckpointsPageService
 from app.services.exit_watch import episodes as exit_episodes
+from app.services import sell_intents
 from app.utils.time_utils import now_utc
 
 logger = logging.getLogger(__name__)
@@ -62,8 +63,11 @@ def update_checkpoint_status(checkpoint_id):
 @require_feature('portfolio_intelligence')
 def checkpoint_reminders():
     """Checkpoints page: what needs action, then every position or every checkpoint by date."""
-    # Exit-rule episodes first, committing only on a change, so the loads below stay loaded
-    if exit_episodes.resolve(current_user.id, now_utc()):
+    # Sell intents, then exit-rule episodes (they read the intents), committing only on a change,
+    # so the loads below stay loaded
+    now = now_utc()
+    changed = sell_intents.resolve(current_user.id, now)
+    if exit_episodes.resolve(current_user.id, now) or changed:
         db.session.commit()
 
     view = 'date' if request.args.get('view') == 'date' else 'position'

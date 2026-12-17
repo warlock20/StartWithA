@@ -204,6 +204,7 @@ def _rule_dict(rule, state, now) -> dict:
         'hold_reason': episode.get('hold_reason'),
         'ignored': ignored,
         'ignored_days': ignored_days,
+        'selling': episode.get('response') == 'selling',
         'alerting': bool(episode.get('alerting')) and state.get('status') in ALERT_STATUSES,
         'findings_url': url_for('companies.company_detail', company_id=rule.company_id,
                                 _anchor='research/findings'),

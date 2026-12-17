@@ -16,20 +16,24 @@
 
 """The Checkpoints page: metrics, per-position cards, date buckets and sold companies."""
 
+import json
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Optional
 
+from flask import url_for
 from sqlalchemy import func
 from sqlalchemy.orm import joinedload
 
 from app import db
-from app.models import DestinationCheckpoint, ThesisEvolution
+from app.models import DestinationCheckpoint, ThesisEvolution, User
 from app.models.portfolio import PortfolioPosition, Transaction
-from app.services import findings
+from app.services import findings, sell_intents
 from app.services.portfolio_alerts import PortfolioAlertsService, held_text, source_text
 from app.services.position_coverage import exit_plan_stale_days, rule_freshness
-from app.utils.time_utils import date, now_utc, timedelta
+from app.models.sell_intent import BLOCKER_LABELS, BLOCKERS, REVIEW_DAYS
+from app.services.currency_service import CurrencyService
+from app.utils.time_utils import add_days, date, now_utc, timedelta
 
 HEALTHY_COLLAPSE_THRESHOLD = 12
 THESIS_MAX_CHARS = 160
@@ -46,13 +50,25 @@ _BADGES = (
     ('checkpoints_all_past', 'Only past checkpoints', 'warning'),
     ('exit_plan_stale', 'Exit plan not reviewed', 'info'),
     ('held', 'Held through trigger', 'held'),
+    ('selling', 'Sell pending', 'selling'),
 )
+# A sell-pending card sorts after the problem cards
 _RANKS = {'triggered': 0, 'overdue': 1, 'no_exit_plan': 2, 'no_active_checkpoint': 2,
-          'at_risk': 3, 'checkpoints_all_past': 4, 'exit_plan_stale': 4}
+          'at_risk': 3, 'checkpoints_all_past': 4, 'exit_plan_stale': 4, 'selling': 5}
+# Coverage gaps a live sell decision makes moot: the user is leaving the position
+_MOOT_WHEN_SELLING = ('no_exit_plan', 'no_active_checkpoint', 'checkpoints_all_past', 'exit_plan_stale')
 _STATE_LABELS = {'met': 'Met', 'not_met': 'Not met', 'overdue': 'Overdue',
                  'due_soon': 'Due soon', 'upcoming': 'Upcoming'}
 _RULE_LABELS = {'triggered': 'Triggered', 'at_risk': 'At risk', 'held': 'Held through trigger',
-                'intact': 'Intact', 'unchecked': 'Not checked yet'}
+                'selling': 'Sell pending', 'intact': 'Intact', 'unchecked': 'Not checked yet'}
+_REVIEW_HELP = {
+    'illiquid': '14 days for illiquid. Change it if you like.',
+    'halted': '30 days for a halt or suspension.',
+    'delisted': '90 days for a delisted stock.',
+    'lockup': 'Enter the day the lock-up ends.',
+    'tax': 'Enter the day you can sell.',
+    'other': '30 days. Change it if you like.',
+}
 
 
 @dataclass
@@ -62,7 +78,7 @@ class Metric:
     value: str
     sub: str
     icon: str
-    tone: str  # danger, warning, neutral or success
+    tone: str  # danger, warning, neutral, success or info
 
 
 @dataclass
@@ -82,7 +98,7 @@ class CardCheckpoint:
 class CardRule:
     id: int
     text: str
-    status: str  # triggered, at_risk, held, stale, intact or unchecked
+    status: str  # triggered, at_risk, held, selling, stale, intact or unchecked
     label: str
     detail: str
 
@@ -90,7 +106,7 @@ class CardRule:
 @dataclass
 class Badge:
     label: str
-    tone: str  # danger, warning, info or held
+    tone: str  # danger, warning, info, held or selling
 
 
 @dataclass
@@ -107,6 +123,7 @@ class PositionCard:
     rules: list[CardRule]
     rank: Optional[int]
     gaps: list = field(default_factory=list)
+    sell_pending: Optional[sell_intents.SellPending] = None
 
     @property
     def has_problems(self) -> bool:
@@ -129,6 +146,45 @@ class NotHeld:
     met: int
     not_met: int
     active: int
+
+
+@dataclass
+class SellForm:
+    """The Decide to sell form (also Change and "Make it a full exit") for one position."""
+    dom_id: str
+    mode: str  # decide, change or full_exit
+    url: str
+    company_id: int
+    ticker: str
+    currency_symbol: str
+    today: str  # ISO
+    reasons: list  # (value, label, disabled)
+    reason: str  # the selected value: a reason kind, exit_rule:<rule id> or checkpoint:<id>
+    reason_note: str
+    full_exit: bool
+    target_pct: str
+    blockers: list  # (value, label)
+    blocker: str
+    blocker_note: str
+    decided_on: str
+    decided_price: str
+    price_help: str
+    limit_price: str
+    review_on: str
+    review_help: str
+    review_days: str  # JSON {blocker: days or null}
+    review_help_json: str
+    intent_id: Optional[int] = None
+    shrinking_needs_reason: bool = False
+
+    @property
+    def submit_label(self) -> str:
+        return 'Save decision' if self.mode == 'decide' else 'Save change'
+
+    @property
+    def title(self) -> str:
+        return {'decide': 'Decide to sell', 'change': 'Change the sell decision',
+                'full_exit': 'Make it a full exit'}[self.mode]
 
 
 def _plural(count: int, word: str) -> str:
@@ -168,6 +224,10 @@ def _checkpoint_state(cp, today) -> str:
 
 def _alerting(state) -> bool:
     return bool(((state or {}).get('episode') or {}).get('alerting'))
+
+
+def _response(state) -> Optional[str]:
+    return ((state or {}).get('episode') or {}).get('response')
 
 
 class CheckpointsPageService:
@@ -237,6 +297,17 @@ class CheckpointsPageService:
         return {company_id: (bool(imported), sold_on) for company_id, imported, sold_on in rows}
 
     @cached_property
+    def _sell_views(self) -> dict:
+        """SellPending by held company id: live decisions and trims sold beyond their target."""
+        positions = {row.company.id: row.position for row in self.alerts.coverage}
+        return sell_intents.views_for(self.user_id, positions, self._today)
+
+    @cached_property
+    def _base_currency(self) -> str:
+        user = db.session.get(User, self.user_id)
+        return (user.base_currency if user else None) or 'USD'
+
+    @cached_property
     def _lane(self) -> list:
         return self.alerts.action_items()
 
@@ -250,6 +321,10 @@ class CheckpointsPageService:
         episode = (state or {}).get('episode') or {}
         text = findings.finding_text_from_editor(rule.content)
         status = (state or {}).get('status')
+        if self._is_selling(rule.company_id, state):
+            view = self._sell_views.get(rule.company_id)
+            detail = f'{view.target_label} {view.since_label}' if view else ''
+            return CardRule(rule.id, text, 'selling', _RULE_LABELS['selling'], detail)
         if _alerting(state) and status in ('triggered', 'at_risk'):
             return CardRule(rule.id, text, status, _RULE_LABELS[status], self._check_detail(state))
         if episode.get('response') == 'held':
@@ -267,6 +342,12 @@ class CheckpointsPageService:
         if state is None:
             return CardRule(rule.id, text, 'unchecked', _RULE_LABELS['unchecked'], '')
         return CardRule(rule.id, text, 'intact', _RULE_LABELS['intact'], self._check_detail(state))
+
+    def _is_selling(self, company_id: int, state) -> bool:
+        """The rule's episode is selling, or partly sold while the sell decision is still live."""
+        response = _response(state)
+        return response == 'selling' or (response == 'sold' and company_id in self.alerts.selling
+                                          and not _alerting(state))
 
     @staticmethod
     def _check_detail(state) -> str:
@@ -311,6 +392,10 @@ class CheckpointsPageService:
             flags.add('overdue')
         if 'at_risk' in alerting or any(c.ai_status in _AT_RISK_ASSESSMENTS for c in checkpoints):
             flags.add('at_risk')
+        selling = company.id in self.alerts.selling
+        if selling:
+            flags.difference_update(_MOOT_WHEN_SELLING)
+            flags.add('selling')
         ranks = [rank for flag, rank in _RANKS.items() if flag in flags]
         badges = [Badge(label, tone) for key, label, tone in _BADGES if key in flags]
 
@@ -321,7 +406,9 @@ class CheckpointsPageService:
             company.id, company.ticker_symbol or '', company.name or '', shares,
             _held_label(shares, position.days_held, imported),
             float(pct) if pct is not None else None, _one_line(self._theses.get(company.id)),
-            badges, checkpoints, rules, min(ranks) if ranks else None, list(row.gaps))
+            badges, checkpoints, rules, min(ranks) if ranks else None,
+            [g for g in row.gaps if not (selling and g.type in _MOOT_WHEN_SELLING)],
+            self._sell_views.get(company.id))
 
     @cached_property
     def _cards(self) -> list:
@@ -349,6 +436,12 @@ class CheckpointsPageService:
         held_through = sum(1 for _, s in held_rules
                            if ((s or {}).get('episode') or {}).get('response') == 'held'
                            and not _alerting(s))
+        selling_rules = sum(1 for rule, s in held_rules if self._is_selling(rule.company_id, s))
+        exit_sub = ' · '.join(part for part in (
+            f'{held_through} more held through' if held_through else '',
+            f'{selling_rules} more selling' if selling_rules else '') if part)
+        pending = [v for cid, v in self._sell_views.items() if cid in self.alerts.selling]
+        pending_total = sum((v.pending_value_base or 0) for v in pending)
         needs = len(self.lane())
         overdue = len(data.get('overdue', []))
         due_30 = len(data.get('this_week', [])) + len(data.get('this_month', []))
@@ -359,8 +452,7 @@ class CheckpointsPageService:
         return [
             Metric('needs_action', 'Needs action', str(needs), 'see the list below',
                    'exclamation-triangle', 'danger' if needs else 'success'),
-            Metric('exit_triggered', 'Exit rules triggered', str(triggered),
-                   f'{held_through} more held through' if held_through else '',
+            Metric('exit_triggered', 'Exit rules triggered', str(triggered), exit_sub,
                    'box-arrow-right', 'danger' if triggered else 'neutral'),
             Metric('overdue', 'Overdue', str(overdue), 'checkpoints', 'calendar-x',
                    'danger' if overdue else 'neutral'),
@@ -371,7 +463,101 @@ class CheckpointsPageService:
             Metric('active_checkpoints', 'Active checkpoints', str(len(active)),
                    f'across {_plural(len({cp.company_id for cp in active}), "position")}',
                    'flag', 'neutral'),
+            Metric('sell_pending', 'Sell pending', str(len(pending)),
+                   f'{sell_intents.money(pending_total, self._base_currency)} still to sell' if pending else '',
+                   'hourglass-split', 'info' if pending else 'neutral'),
         ]
+
+    # Sell forms
+
+    @property
+    def today_iso(self) -> str:
+        return self._today.isoformat()
+
+    @property
+    def review_days_json(self) -> str:
+        return json.dumps(REVIEW_DAYS)
+
+    @property
+    def blocker_options(self) -> list:
+        return [(b, BLOCKER_LABELS[b]) for b in BLOCKERS]
+
+    def next_review(self, view) -> str:
+        """The default next review for "Still selling": the blocker's interval from today, else empty."""
+        days = REVIEW_DAYS.get(view.blocker)
+        return add_days(self._today, days).isoformat() if days else ''
+
+    def _reason_options(self, company_id: int, current: Optional[str]) -> tuple:
+        """(options, default) for the Why select: open exit rules and failed checkpoints first."""
+        row = next((r for r in self.alerts.coverage if r.company.id == company_id), None)
+        ticker = row.company.ticker_symbol if row else ''
+        rules = []
+        for rule in (row.rules if row else []):
+            state = self.alerts.rule_states.get(rule.id) or {}
+            if state.get('status') in ('triggered', 'at_risk'):
+                rules.append((f'exit_rule:{rule.id}', f'Exit rule triggered: {rule.title}', False))
+        failed = [cp for cp in self._checkpoints_by_company.get(company_id, [])
+                  if cp.status == 'Not Met' or (cp.status == 'Active' and cp.target_date < self._today)]
+        checkpoints = [(f'checkpoint:{cp.id}', f'Checkpoint not met: {cp.metric} {cp.expectation}'.strip(), False)
+                       for cp in failed]
+        options = rules or [('exit_rule', f'Exit rule triggered (none open for {ticker})', True)]
+        options += checkpoints or [('checkpoint', 'Checkpoint not met (none for this position)', True)]
+        options += [('thesis', 'Thesis broken', False),
+                    ('valuation', 'Valuation: the price is above my fair value', False),
+                    ('rebalance', 'Rebalancing', False), ('other', 'Other', False)]
+        values = {value for value, _, disabled in options if not disabled}
+        default = current if current in values else (rules[0][0] if rules else 'valuation')
+        return options, default
+
+    def sell_form(self, company_id: int, mode: str = 'decide', rule_id: Optional[int] = None,
+                  dom_id: str = '') -> SellForm:
+        """The Decide to sell form for a held company; Change and full_exit start from its decision."""
+        row = next((r for r in self.alerts.coverage if r.company.id == company_id), None)
+        position = row.position if row else None
+        company = row.company if row else None
+        currency = (position.currency if position else None) or ''
+        view = self._sell_views.get(company_id) if mode != 'decide' else None
+        today = self._today.isoformat()
+        current_price = (f'{position.current_price:f}' if position is not None and position.current_price is not None
+                         else '')
+        if view is not None:
+            if view.reason_kind == 'exit_rule' and view.rule_id:
+                current = f'exit_rule:{view.rule_id}'
+            elif view.reason_kind == 'checkpoint' and view.checkpoint_id:
+                current = f'checkpoint:{view.checkpoint_id}'
+            else:
+                current = view.reason_kind
+        else:
+            current = f'exit_rule:{rule_id}' if rule_id else None
+        reasons, reason = self._reason_options(company_id, current)
+        blocker = view.blocker if view else 'illiquid'
+        days = REVIEW_DAYS.get(blocker)
+        # A change is a new decision, dated today: the old one keeps the sales before it
+        keep_review = view is not None and mode == 'change' and view.review_on >= self._today
+        review_on = view.review_on.isoformat() if keep_review else (
+            add_days(self._today, days).isoformat() if days else '')
+        if mode == 'decide':
+            url = url_for('portfolio.create_sell_intent')
+        else:
+            url = url_for('portfolio.change_sell_intent', intent_id=view.intent_id)
+        return SellForm(
+            dom_id=dom_id or f'cp-sell-{mode}-{company_id}', mode=mode, url=url, company_id=company_id,
+            ticker=(company.ticker_symbol if company else '') or '',
+            currency_symbol=CurrencyService.get_currency_symbol(currency) if currency else '',
+            today=today, reasons=reasons, reason=reason,
+            reason_note=(view.reason_note or '') if view else '',
+            full_exit=True if mode == 'full_exit' else (view.full_exit if view else True),
+            target_pct=f'{view.target_pct:g}' if view and view.target_pct else '30',
+            blockers=[(b, BLOCKER_LABELS[b]) for b in BLOCKERS], blocker=blocker,
+            blocker_note=(view.blocker_note or '') if view else '',
+            decided_on=today, decided_price=current_price,
+            price_help='Today’s price. Change it if you decided at another price.',
+            limit_price=(view.limit_price_raw or '') if view else '',
+            review_on=review_on, review_help=_REVIEW_HELP[blocker],
+            review_days=json.dumps(REVIEW_DAYS), review_help_json=json.dumps(_REVIEW_HELP),
+            intent_id=view.intent_id if view else None,
+            shrinking_needs_reason=mode == 'change',
+        )
 
     # Date buckets
 

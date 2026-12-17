@@ -36,6 +36,7 @@ from app.services.decision_journals import (
 )
 from app.services.expected_return import ExpectedReturn, ExpectedReturnError, expected_return_from_form
 from app.services.outcome_tracking import safe_sync_outcomes
+from app.services import sell_intents
 from app.services.findings import MUST_EXIT, add_finding, has_exit_plan
 from app.services.intelligence_engine import IntelligenceEngine
 from app.models.journal import NON_RESEARCH_SOURCES
@@ -464,6 +465,11 @@ class TransactionService:
                 quantity=quantity,
                 price_per_share=price_per_share_decimal
             )
+            # Buying while a sell decision is pending: a warning, not a block
+            if transaction_type == 'BUY':
+                intent = sell_intents.live_for(user_id, [company_id]).get(company_id)
+                if intent is not None:
+                    warnings.append(sell_intents.buy_warning(intent, company.ticker_symbol))
 
             # Currency conversion
             exchange_rate = CurrencyService.get_exchange_rate(
