@@ -35,6 +35,7 @@ from app.services.transaction_service import TransactionService, corporate_actio
 from app.services.cash_service import CashService
 from app.services.decision_journals import current_opening_decision, inherited_thesis
 from app.services.findings import MUST_EXIT
+from app.services import sell_intents
 from app.services.corporate_action_display import row_fields as corporate_row_fields
 from app.services.outcome_tracking import bump_insights_version, safe_sync_outcomes
 from app.utils.blocknote_utils import blocknote_preview
@@ -343,6 +344,8 @@ def _add_transaction_context():
         'preselected_type': _preselected_type(),
         'user_currency': current_user.base_currency,
         'currency_symbol': CurrencyService.get_currency_symbol(current_user.base_currency),
+        # Live sell decisions: a note on a SELL, a warning on a BUY
+        'sell_intent_notes': sell_intents.transaction_notes(current_user.id),
     }
 
 

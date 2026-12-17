@@ -1,0 +1,33 @@
+{# Still selling and Cancel decision forms for `sp` (SellPending); ids still_id and cancel_id. #}
+<form class="cp-sell-form cp-still-form" id="{{ still_id }}" data-url="{{ url_for('portfolio.still_selling_sell_intent', intent_id=sp.intent_id) }}"
+      data-review-days='{{ page.review_days_json }}' data-today="{{ page.today_iso }}" hidden>
+    <div class="cp-field-grid">
+        <label class="cp-field">Next review
+            <input type="date" name="review_on" value="{{ page.next_review(sp) }}" min="{{ page.today_iso }}" required>
+        </label>
+        <label class="cp-field">What is stopping the sale
+            <select name="blocker">
+                {% for value, label in page.blocker_options %}
+                <option value="{{ value }}"{% if value == sp.blocker %} selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label class="cp-field">Note (optional)
+            <input type="text" name="blocker_note" value="{{ sp.blocker_note or '' }}" maxlength="2000">
+        </label>
+    </div>
+    <div class="cp-hold-buttons">
+        <button type="button" class="action-btn cp-sell-close">Cancel</button>
+        <button type="submit" class="action-btn primary">Still selling</button>
+    </div>
+</form>
+<form class="cp-sell-form cp-cancel-form" id="{{ cancel_id }}" data-url="{{ url_for('portfolio.cancel_sell_intent', intent_id=sp.intent_id) }}" hidden>
+    <label class="cp-field">Why are you no longer selling? (required)
+        <textarea name="reason" rows="3" required maxlength="2000"></textarea>
+    </label>
+    <p class="cp-field-help">{% if sp.sold_pct > 0 %}The {{ sp.sold_label | replace(' sold', '') }} you already sold stays recorded. {% endif %}{% if sp.reason_kind == 'exit_rule' %}Its exit rule alerts again, and you will be asked to hold, with a reason, or sell.{% endif %}</p>
+    <div class="cp-hold-buttons">
+        <button type="button" class="action-btn cp-sell-close">Keep selling</button>
+        <button type="submit" class="action-btn cp-btn-danger">Cancel decision</button>
+    </div>
+</form>

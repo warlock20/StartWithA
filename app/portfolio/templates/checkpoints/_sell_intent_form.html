@@ -1,0 +1,71 @@
+{# Decide to sell / Change / Make it a full exit. Needs `form` (CheckpointsPageService.sell_form). #}
+<form class="cp-sell-form cp-sell-decide" id="{{ form.dom_id }}" data-url="{{ form.url }}"
+      data-price-url="{{ url_for('portfolio.corporate_action_price') }}" data-ticker="{{ form.ticker }}"
+      data-today="{{ form.today }}" data-today-price="{{ form.decided_price }}"
+      data-review-days='{{ form.review_days }}' data-review-help='{{ form.review_help_json }}'
+      {% if form.mode != 'decide' %}data-old-full="{{ 'true' if form.full_exit and form.mode == 'change' else 'false' }}" data-old-pct="{{ form.target_pct }}"{% endif %}
+      data-mode="{{ form.mode }}" hidden>
+    <h4 class="cp-sell-form-title">{{ form.title }}</h4>
+    {% if form.mode == 'decide' %}<input type="hidden" name="company_id" value="{{ form.company_id }}">{% endif %}
+    <input type="hidden" name="full_exit" value="{{ 'true' if form.full_exit else 'false' }}">
+
+    <div class="cp-field">
+        <div class="cp-field-label" id="{{ form.dom_id }}-how">How much</div>
+        <div class="cp-amount" role="group" aria-labelledby="{{ form.dom_id }}-how">
+            <button type="button" class="cp-amount-btn" data-full="true" aria-pressed="{{ 'true' if form.full_exit else 'false' }}">Full exit</button>
+            <button type="button" class="cp-amount-btn" data-full="false" aria-pressed="{{ 'false' if form.full_exit else 'true' }}">Trim</button>
+            <label class="cp-trim-pct"{% if form.full_exit %} hidden{% endif %}>
+                <input type="number" name="target_pct" min="0.01" max="99.99" step="0.01" value="{{ form.target_pct }}" aria-label="Percent of the holding to sell"> % of the holding
+            </label>
+        </div>
+    </div>
+
+    <label class="cp-field">Why
+        <select name="reason">
+            {% for value, label, disabled in form.reasons %}
+            <option value="{{ value }}"{% if disabled %} disabled{% endif %}{% if value == form.reason %} selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+        </select>
+    </label>
+    <label class="cp-field">Reason note (required for Other)
+        <textarea name="reason_note" rows="2">{{ form.reason_note }}</textarea>
+    </label>
+
+    <div class="cp-field-grid">
+        <label class="cp-field">What is stopping the sale
+            <select name="blocker">
+                {% for value, label in form.blockers %}
+                <option value="{{ value }}"{% if value == form.blocker %} selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label class="cp-field">Blocker note (optional)
+            <input type="text" name="blocker_note" value="{{ form.blocker_note }}" maxlength="2000">
+        </label>
+        <label class="cp-field">Decided on
+            <input type="date" name="decided_on" value="{{ form.decided_on }}" max="{{ form.today }}" required>
+        </label>
+        <label class="cp-field">Price when decided{% if form.currency_symbol %} ({{ form.currency_symbol }}){% endif %}
+            <input type="text" name="decided_price" inputmode="decimal" value="{{ form.decided_price }}">
+            <span class="cp-field-help cp-price-help">{{ form.price_help }}</span>
+        </label>
+        <label class="cp-field">Limit price ({% if form.currency_symbol %}{{ form.currency_symbol }}, {% endif %}optional)
+            <input type="text" name="limit_price" inputmode="decimal" value="{{ form.limit_price }}" placeholder="Lowest price you accept">
+        </label>
+        <label class="cp-field">Review on
+            <input type="date" name="review_on" value="{{ form.review_on }}" min="{{ form.today }}" required>
+            <span class="cp-field-help cp-review-help">{{ form.review_help }}</span>
+        </label>
+    </div>
+
+    {% if form.mode == 'change' %}
+    <label class="cp-field cp-change-reason" hidden>Why are you selling less than you decided? (required)
+        <textarea name="change_reason" rows="2"></textarea>
+    </label>
+    {% endif %}
+
+    <div class="cp-hold-buttons">
+        <button type="button" class="action-btn cp-sell-close">Cancel</button>
+        <button type="submit" class="action-btn primary">{{ form.submit_label }}</button>
+    </div>
+</form>

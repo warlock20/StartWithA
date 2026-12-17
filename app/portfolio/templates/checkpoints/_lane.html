@@ -20,6 +20,12 @@
                     <button type="button" class="action-btn cp-still-valid{% if a.primary %} primary{% endif %}" data-review-urls='{{ a.review_urls | tojson }}'>{{ a.label }}</button>
                     {% elif a.kind == 'hold' %}
                     <button type="button" class="action-btn cp-hold-open{% if a.primary %} primary{% endif %}" aria-controls="cp-hold-{{ row }}" aria-expanded="false">{{ a.label }}</button>
+                    {% elif a.kind == 'sell_intent' %}
+                    <button type="button" class="action-btn cp-btn-sell cp-sell-open" aria-controls="cp-lane-sell-{{ row }}" aria-expanded="false">{{ a.label }}</button>
+                    {% elif a.kind == 'still_selling' %}
+                    <button type="button" class="action-btn cp-sell-open{% if a.primary %} primary{% endif %}" aria-controls="cp-lane-still-{{ row }}" aria-expanded="false">{{ a.label }}</button>
+                    {% elif a.kind == 'cancel_intent' %}
+                    <button type="button" class="cp-text-danger cp-sell-open" aria-controls="cp-lane-cancel-{{ row }}" aria-expanded="false">{{ a.label }}</button>
                     {% endif %}
                 {% endfor %}
             </div>
@@ -33,6 +39,14 @@
                 </div>
             </form>
             {% endfor %}
+            {% for a in item.actions if a.kind == 'sell_intent' %}
+            {% set form = page.sell_form(a.values.company_id, 'decide', rule_id=a.values.rule_id, dom_id='cp-lane-sell-' ~ row) %}
+            {% include 'checkpoints/_sell_intent_form.html' %}
+            {% endfor %}
+            {% if item.kind == 'sell_review' and item.sell_pending %}
+            {% set sp = item.sell_pending %}{% set still_id = 'cp-lane-still-' ~ row %}{% set cancel_id = 'cp-lane-cancel-' ~ row %}
+            {% include 'checkpoints/_sell_review_forms.html' %}
+            {% endif %}
         </li>
         {% endfor %}
     </ul>

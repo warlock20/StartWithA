@@ -17,7 +17,8 @@
 """Trigger episodes for the exit-criteria watch (#437).
 
 An episode is a must-exit rule going from intact to at_risk or triggered, plus what the user
-did about it: sold (a trim counts), held anyway, or ignored. Insights stay the check history.
+did about it: sold (a trim counts), held anyway, selling (a live sell intent: decided to sell,
+not sold yet) or ignored. Insights stay the check history.
 
 Nothing here commits; callers own the transaction. All datetimes are stored naive UTC.
 """
@@ -26,15 +27,15 @@ from typing import Optional
 
 from app import db
 from app.models import AIInsight, ExitRuleTrigger, JournalEntry, PortfolioPosition, Transaction
-from app.models.portfolio import fifo_state_before
 from app.services.exit_watch import CONTEXT_TYPE, STATUS_RANK, ExitWatchError
 from app.services.findings import MUST_EXIT, project_id_for
 from app.services.position_coverage import exit_plan_stale_days
+from app.services.sell_intents import fraction_sold, live_for
 from app.utils.time_utils import add_days, date, datetime, naive_utc, now_utc
 
 GRACE_DAYS = 14
 
-PENDING, SOLD, HELD, IGNORED = 'pending', 'sold', 'held', 'ignored'
+PENDING, SOLD, HELD, IGNORED, SELLING = 'pending', 'sold', 'held', 'ignored', 'selling'
 
 NEEDS_REASON_MESSAGE = 'Say why you are holding through this exit rule.'
 NO_EPISODE_MESSAGE = 'This exit rule has no open trigger to respond to.'
@@ -192,25 +193,26 @@ def record_check(rule, position, insight, status: str, now: datetime) -> Optiona
 def _apply_sales(episode: ExitRuleTrigger, sells: list, now: datetime) -> None:
     """Update response and sold_pct from the company's SELLs (date, id order).
 
-    While the response is pending, ignored or sold, the qualifying sales are those dated on or
-    after the opening day: up to GRACE_DAYS later, or without an end once the episode was ever
-    ignored. sold_pct is recomputed from all of them each time (capped at 100). After a hold,
-    any later sale only sets sold_after_hold.
+    While the response is pending, ignored, selling or sold, the qualifying sales are those dated
+    on or after the opening day: up to GRACE_DAYS later, or without an end once the episode was
+    ever ignored or while it is selling. sold_pct is recomputed from all of them each time, split-safe
+    (sell_intents.fraction_sold). Only pending turns ignored, never selling. After a hold, any
+    later sale only sets sold_after_hold.
     """
     now_db = naive_utc(now)
     start = episode.opened_at.date()
     end = add_days(start, GRACE_DAYS)
-    if episode.response in (PENDING, IGNORED, SOLD):
+    if episode.response in (PENDING, IGNORED, SOLD, SELLING):
         if (episode.response == PENDING and now_db >= add_days(episode.opened_at, GRACE_DAYS)
                 and not any(start <= s.date <= end for s in sells)):
             episode.response = IGNORED
             episode.ignored_at = now_db
-        qualifying = [s for s in sells
-                      if s.date >= start and (episode.ignored_at is not None or s.date <= end)]
+        open_ended = episode.ignored_at is not None or episode.response == SELLING
+        qualifying = [s for s in sells if s.date >= start and (open_ended or s.date <= end)]
         if qualifying:
-            before = fifo_state_before(qualifying[0]).total_shares
-            sold_qty = sum(s.quantity or 0 for s in qualifying)
-            episode.sold_pct = min(100.0, round(sold_qty / before * 100, 2)) if before > 0 else None
+            sold_pct = min(100.0, round(fraction_sold(qualifying) * 100, 2))
+            if episode.sold_pct is None or abs(episode.sold_pct - sold_pct) > 1e-9:
+                episode.sold_pct = sold_pct
             if episode.response != SOLD:
                 episode.response = SOLD
                 episode.responded_at = now_db
@@ -233,11 +235,25 @@ def _sells_for(user_id: int, company_ids) -> dict:
     return sells
 
 
+def _sync_selling(episode: ExitRuleTrigger, selling: bool, now: datetime) -> None:
+    """A live sell intent turns pending or ignored into selling; without one, selling goes back to pending.
+
+    Back to pending, the grace still counts from opened_at, so an old episode turns ignored at once
+    and alerts again: the rule is still triggered and the user stopped selling. Held stays held.
+    """
+    if selling and episode.response in (PENDING, IGNORED):
+        episode.response = SELLING
+        episode.responded_at = naive_utc(now)
+    elif not selling and episode.response == SELLING:
+        episode.response = PENDING
+        episode.responded_at = None
+
+
 def resolve(user_id: int, now: datetime) -> bool:
     """Bring the user's open episodes up to date from the rules and the transactions. Does not commit.
 
-    Archived or missing rule closes the episode; sales set sold or sold_after_hold (see
-    _apply_sales); a closed position closes the episode; a pending episode past GRACE_DAYS
+    Archived or missing rule closes the episode; a live sell intent on the company sets selling
+    (see _sync_selling); sales set sold or sold_after_hold (see _apply_sales); a closed position closes the episode; a pending episode past GRACE_DAYS
     with no sale becomes ignored (and keeps alerting); a hold older than exit_plan_stale_days()
     with no re-alert since re-asks. Returns True when any episode changed, so a GET view
     commits only then.
@@ -251,14 +267,18 @@ def resolve(user_id: int, now: datetime) -> bool:
     positions = {p.company_id: p for p in PortfolioPosition.query.filter(
         PortfolioPosition.user_id == user_id, PortfolioPosition.company_id.in_(company_ids)).all()}
     sells = _sells_for(user_id, company_ids)
+    intents = live_for(user_id, company_ids)
     now_db = naive_utc(now)
     stale_days = exit_plan_stale_days()
+    # Sales are read with queries that autoflush, which resets is_modified: compare snapshots.
+    before = {episode.id: _snapshot(episode) for episode in open_episodes}
     for episode in open_episodes:
         rule = rules.get(episode.rule_id)
         if rule is None or rule.is_archived or rule.entry_type != MUST_EXIT:
             _close(episode, 'rule_archived', now)
             continue
 
+        _sync_selling(episode, episode.company_id in intents, now)
         _apply_sales(episode, sells.get(episode.company_id, []), now)
 
         position = positions.get(episode.company_id)
@@ -270,7 +290,13 @@ def resolve(user_id: int, now: datetime) -> bool:
                 and episode.realerted_at is None
                 and now_db >= add_days(episode.held_at, stale_days)):
             _realert(episode, 'reask', now)
-    return any(db.session.is_modified(episode) for episode in open_episodes)
+    return any(before[episode.id] != _snapshot(episode) for episode in open_episodes)
+
+
+def _snapshot(episode: ExitRuleTrigger) -> tuple:
+    return (episode.response, episode.responded_at, episode.ignored_at, episode.sold_pct,
+            episode.sold_after_hold, episode.realerted_at, episode.realert_reason, episode.closed_at,
+            episode.close_reason)
 
 
 def hold(user_id: int, rule_id: int, reason: str, now: datetime) -> ExitRuleTrigger:

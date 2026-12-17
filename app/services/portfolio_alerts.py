@@ -25,6 +25,7 @@ from flask import url_for
 from app.constants import DEFAULT_CHECKPOINT_LOOKBACK_DAYS, MIN_TRADES_FOR_INSIGHTS
 from app.models import Company, JournalEntry, ResearchOutcome
 from app.services import findings
+from app.services import sell_intents
 from app.services.checkpoint_analysis_service import CheckpointAnalysisService
 from app.services.exit_watch import episodes as exit_episodes
 from app.services.exit_watch import view as exit_view
@@ -34,7 +35,7 @@ from app.services.decision_intelligence import get_learning_insights
 from app.services.portfolio_intelligence import PortfolioIntelligenceService
 from app.services.position_coverage import (
     GAP_SEVERITY, GAP_TYPES, PositionCoverageService, exit_plan_stale_days, rule_freshness)
-from app.utils.time_utils import date
+from app.utils.time_utils import date, now_utc
 
 OVERDUE_LIMIT = 3
 THIS_WEEK_LIMIT = 2
@@ -45,6 +46,7 @@ LANE_KINDS = {
     'exit_triggered': ('Exit rule triggered', 0),
     'checkpoint_overdue': ('Checkpoint overdue', 1),
     'missing_plan': ('Missing plan', 2),
+    'sell_review': ('Sell pending review', 2),
     'exit_at_risk': ('Exit rule at risk', 3),
     'checkpoint_at_risk': ('AI: at risk', 3),
     'needs_look': ('Needs a look', 4),
@@ -81,7 +83,11 @@ class Alert:
 
 @dataclass
 class ItemAction:
-    """One button on a lane row. kind: link, checkpoint_status, hold or still_valid."""
+    """One button on a lane row.
+
+    kind: link, checkpoint_status, hold, still_valid, sell_intent (open the Decide to sell form),
+    still_selling or cancel_intent (answer a sell-pending review).
+    """
     label: str
     kind: str
     endpoint: str = ''
@@ -91,6 +97,7 @@ class ItemAction:
     checkpoint_id: Optional[int] = None
     status: Optional[str] = None
     reason_required: bool = True
+    intent_id: Optional[int] = None
 
     @property
     def link(self) -> str:
@@ -126,6 +133,7 @@ class ActionItem:
     rule_id: Optional[int] = None
     checkpoint_id: Optional[int] = None
     target_date: Optional[date] = None  # overdue items sort by it
+    sell_pending: Optional[object] = None  # sell_intents.SellPending of a sell_review item
 
     @property
     def label(self) -> str:
@@ -201,9 +209,16 @@ class PortfolioAlertsService:
     def coverage(self) -> list:
         return PositionCoverageService(self.user_id).positions()
 
+    @cached_property
+    def selling(self) -> dict:
+        """Live sell intents of held companies, by company id. Their coverage gaps are not nagged."""
+        return sell_intents.live_for(self.user_id, [row.company.id for row in self.coverage])
+
     def coverage_counts(self) -> dict:
         counts = {gap_type: 0 for gap_type in GAP_TYPES}
         for row in self.coverage:
+            if row.company.id in self.selling:
+                continue
             for gap in row.gaps:
                 counts[gap.type] += 1
         return counts
@@ -271,7 +286,7 @@ class PortfolioAlertsService:
         Needs a request context (the actions resolve URLs on read).
         """
         items = (self._exit_items() + self._overdue_items() + self._coverage_items()
-                 + self._checkpoint_risk_items())
+                 + self._sell_review_items() + self._checkpoint_risk_items())
         items.sort(key=lambda i: (i.rank, i.target_date if i.kind == 'checkpoint_overdue' else date.min,
                                   i.company_name.lower(), i.title))
         return items
@@ -304,9 +319,13 @@ class PortfolioAlertsService:
                               reason_required=not reask)
             sell = ItemAction('Sell', 'link', 'portfolio.add_transaction',
                               {'company_id': company.id, 'type': 'SELL'}, primary=True)
+            actions = [sell, hold]
+            if company.id not in self.selling:
+                actions.append(ItemAction("Can’t sell yet", 'sell_intent',
+                                          values={'company_id': company.id, 'rule_id': rule.id}))
             items.append(ActionItem(
                 kind, company.id, company.ticker_symbol or '', company.name or '',
-                findings.finding_text_from_editor(rule.content), detail, [sell, hold],
+                findings.finding_text_from_editor(rule.content), detail, actions,
                 rule_id=rule.id))
         return items
 
@@ -330,6 +349,8 @@ class PortfolioAlertsService:
         items = []
         for row in self.coverage:
             company = row.company
+            if company.id in self.selling:
+                continue  # the user is leaving this position
             gaps = {g.type: g for g in row.gaps}
             identity = (company.id, company.ticker_symbol or '', company.name or '')
             missing = tuple(t for t in ('no_exit_plan', 'no_active_checkpoint') if t in gaps)
@@ -366,6 +387,36 @@ class PortfolioAlertsService:
                 detail = ', and '.join(details)
                 detail = f'{detail[0].upper()}{detail[1:]}.'
                 items.append(ActionItem('needs_look', *identity, title, detail, actions, gap_types=look))
+        return items
+
+    def _sell_review_items(self) -> list:
+        """One "Still selling?" item per live sell intent whose review date has come."""
+        today = now_utc().date()
+        due = {cid: intent for cid, intent in self.selling.items() if intent.review_on <= today}
+        if not due:
+            return []
+        rows = {row.company.id: row for row in self.coverage}
+        views = sell_intents.views_for(self.user_id, {cid: rows[cid].position for cid in due}, today)
+        items = []
+        for company_id, intent in due.items():
+            company, view = rows[company_id].company, views.get(company_id)
+            if view is None:
+                continue
+            parts = [view.sold_label]
+            if view.pending_value:
+                parts.append(f'{view.pending_value} still to sell')
+            blocker = view.blocker_label[0].lower() + view.blocker_label[1:]
+            parts.append(f'Blocker: {blocker}')
+            actions = [
+                ItemAction('Still selling', 'still_selling', primary=True, intent_id=intent.id),
+                ItemAction('Record a sale', 'link', 'portfolio.add_transaction',
+                           {'company_id': company_id, 'type': 'SELL'}),
+                ItemAction('Cancel decision', 'cancel_intent', intent_id=intent.id),
+            ]
+            items.append(ActionItem(
+                'sell_review', company_id, company.ticker_symbol or '', company.name or '',
+                f'Still selling? {view.target_label} decided {sell_intents.format_day(intent.decided_on)}',
+                ' · '.join(parts), actions, sell_pending=view))
         return items
 
     def _checkpoint_risk_items(self) -> list:

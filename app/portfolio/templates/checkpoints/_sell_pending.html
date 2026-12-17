@@ -1,0 +1,73 @@
+{# The Sell pending block of a position card. Needs `card` with card.sell_pending. #}
+{% set sp = card.sell_pending %}
+{% set live = sp.status in ('open', 'partial') %}
+<div class="cp-card-section">
+    <div class="cp-section-label">Sell pending</div>
+    <div class="cp-sell">
+        <div class="cp-sell-head">
+            <div class="cp-sell-since"><strong>{{ sp.target_label }}</strong> · {{ sp.since_label }}</div>
+            {% if live %}<span class="cp-pill {{ 'cp-pill--warning' if sp.review_due else 'cp-pill--selling' }}">{{ sp.review_label }}</span>{% endif %}
+        </div>
+
+        <div>
+            <div class="cp-sell-bar" role="img" aria-label="{{ sp.sold_label }}{% if not sp.full_exit %}, target {{ '%g' | format(sp.target_pct) }}%{% endif %}">
+                <div class="cp-sell-bar-fill" style="width: {{ [sp.sold_pct, 100] | min }}%"></div>
+                {% if not sp.full_exit %}<div class="cp-sell-bar-target" style="left: {{ sp.target_pct }}%"></div>{% endif %}
+            </div>
+            <div class="cp-sell-progress">
+                <span class="cp-sell-sold">{{ sp.sold_label }}</span>
+                {% if sp.over_target %}
+                <span>target {{ '%g' | format(sp.target_pct) }}%</span>
+                {% elif sp.pending_value %}
+                <span><span class="cp-mono">{{ sp.pending_value }}</span> {{ 'at the last traded price' if sp.current_price_label != 'Now' else 'still to sell' }}</span>
+                {% endif %}
+            </div>
+        </div>
+
+        {% if sp.over_target %}
+        <div class="cp-sell-over">
+            <div>This goes beyond your {{ '%g' | format(sp.target_pct) }}% trim. Make it a full exit?</div>
+            <div class="cp-hold-buttons">
+                <button type="button" class="action-btn primary cp-sell-open" aria-controls="cp-sell-full_exit-{{ card.company_id }}" aria-expanded="false">Make it a full exit</button>
+                <button type="button" class="action-btn cp-keep-trim" data-url="{{ url_for('portfolio.keep_trim_sell_intent', intent_id=sp.intent_id) }}">Keep it a trim</button>
+            </div>
+        </div>
+        {% set form = page.sell_form(card.company_id, 'full_exit') %}
+        {% include 'checkpoints/_sell_intent_form.html' %}
+        {% endif %}
+
+        {% if sp.decided_price or sp.current_price or sp.limit_price %}
+        <div class="cp-sell-facts">
+            {% if sp.decided_price %}
+            <div><div class="cp-fact-label">Decided at</div><div class="cp-mono">{{ sp.decided_price }}</div>
+                {% if sp.split_note %}<div class="cp-fact-note">{{ sp.split_note }}</div>{% endif %}</div>
+            {% endif %}
+            {% if sp.current_price %}
+            <div><div class="cp-fact-label">{{ sp.current_price_label }}</div><div class="cp-mono">{{ sp.current_price }}
+                {% if sp.change_pct is not none %}<span class="cp-return {{ 'gain' if sp.change_pct >= 0 else 'loss' }}">{{ '%+.1f' | format(sp.change_pct) | replace('-', '−') }}%</span>{% endif %}</div></div>
+            {% endif %}
+            {% if sp.limit_price %}
+            <div><div class="cp-fact-label">Limit</div><div class="cp-mono">{{ sp.limit_price }}</div></div>
+            {% endif %}
+        </div>
+        {% endif %}
+
+        {% if live %}
+        <div class="cp-sell-notes">
+            <div><span class="cp-sell-note-label">Blocker:</span> {{ sp.blocker_label }}{% if sp.blocker_note %}. {{ sp.blocker_note }}{% endif %}</div>
+            <div><span class="cp-sell-note-label">Why:</span> {{ sp.reason_label }}{% if sp.reason_note %}: {{ sp.reason_note }}{% endif %}</div>
+        </div>
+
+        <div class="cp-sell-actions">
+            <a href="{{ url_for('portfolio.add_transaction', company_id=card.company_id, type='SELL') }}" class="action-btn primary">Record a sale</a>
+            <button type="button" class="action-btn cp-sell-open" aria-controls="cp-still-{{ card.company_id }}" aria-expanded="false">Still selling</button>
+            <button type="button" class="action-btn cp-sell-open" aria-controls="cp-sell-change-{{ card.company_id }}" aria-expanded="false">Change</button>
+            <button type="button" class="cp-text-danger cp-sell-open" aria-controls="cp-cancel-{{ card.company_id }}" aria-expanded="false">Cancel decision</button>
+        </div>
+        {% set still_id = 'cp-still-' ~ card.company_id %}{% set cancel_id = 'cp-cancel-' ~ card.company_id %}
+        {% include 'checkpoints/_sell_review_forms.html' %}
+        {% set form = page.sell_form(card.company_id, 'change') %}
+        {% include 'checkpoints/_sell_intent_form.html' %}
+        {% endif %}
+    </div>
+</div>

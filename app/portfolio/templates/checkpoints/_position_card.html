@@ -16,6 +16,8 @@
 
     <p class="cp-thesis"><span class="cp-thesis-label">Thesis:</span> {{ card.thesis or 'No thesis recorded yet.' }}</p>
 
+    {% if card.sell_pending %}{% include 'checkpoints/_sell_pending.html' %}{% endif %}
+
     <div class="cp-card-section">
         <div class="cp-section-label">Checkpoints</div>
         {% if not card.checkpoints %}
@@ -49,7 +51,11 @@
     <div class="cp-card-section">
         <div class="cp-section-label">Exit plan</div>
         {% if not card.rules %}
+        {% if card.sell_pending and card.sell_pending.status in ('open', 'partial') %}
+        <div class="cp-empty cp-empty--dashed">No exit rule. Not needed while you are selling.</div>
+        {% else %}
         <div class="cp-empty cp-empty--danger">No exit rule. Every position needs at least one.</div>
+        {% endif %}
         {% endif %}
         {% for r in card.rules %}
         <div class="cp-rule">
@@ -63,8 +69,15 @@
     </div>
 
     <div class="cp-card-actions">
+        {% if not card.sell_pending or card.sell_pending.status not in ('open', 'partial') %}
+        <button type="button" class="action-btn cp-btn-sell cp-sell-open" aria-controls="cp-sell-decide-{{ card.company_id }}" aria-expanded="false">Decide to sell</button>
+        {% endif %}
         <a href="{{ url_for('companies.destination_analysis', company_id=card.company_id) }}" class="action-btn">Add checkpoint</a>
         <a href="{{ url_for('companies.company_detail', company_id=card.company_id, _anchor='research/findings') }}" class="action-btn">Add exit rule</a>
         <a href="{{ url_for('companies.company_detail', company_id=card.company_id) }}" class="cp-link">Company page</a>
     </div>
+    {% if not card.sell_pending or card.sell_pending.status not in ('open', 'partial') %}
+    {% set form = page.sell_form(card.company_id, 'decide') %}
+    {% include 'checkpoints/_sell_intent_form.html' %}
+    {% endif %}
 </article>
