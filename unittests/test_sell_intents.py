@@ -20,9 +20,11 @@ from datetime import timedelta
 from decimal import Decimal
 
 import pytest
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from app import db
-from app.models import JournalEntry, SellIntent
+from app.models import JournalEntry, SellIntent, TradeIntent
 from app.models.portfolio import (CorporateAction, PortfolioPosition, Transaction,
                                   update_portfolio_position_for_company)
 from app.services import sell_intents
@@ -151,6 +153,40 @@ def test_unique_index_refuses_a_second_live_intent(held):
     twin = SellIntent(**{c.name: getattr(first, c.name) for c in SellIntent.__table__.columns if c.name != 'id'})
     with pytest.raises(SellIntentError, match='already pending'):
         sell_intents._save(twin)
+
+
+def test_sell_intent_is_the_sell_side_of_trade_intent(held):
+    user, company = held
+    intent = sell_intents.create(user.id, company.id, _data(), NOW)
+    assert intent.side == 'sell'
+    db.session.expire_all()
+    loaded = TradeIntent.query.filter_by(company_id=company.id).one()
+    assert isinstance(loaded, SellIntent)
+    assert loaded.sold_pct == loaded.filled_pct == 0
+
+
+def _raw_intent(user_id, company_id, side, full_exit):
+    db.session.execute(text(
+        "INSERT INTO trade_intent (side, user_id, company_id, decided_on, shares_at_decision, reason_kind, "
+        "blocker, review_on, status, filled_pct, full_exit) "
+        "VALUES (:side, :user_id, :company_id, :today, 1000, 'valuation', 'illiquid', :today, 'open', 0, :full_exit)"
+    ), {'side': side, 'user_id': user_id, 'company_id': company_id, 'today': TODAY, 'full_exit': full_exit})
+
+
+def test_no_buy_and_sell_intent_live_at_once(held):
+    user, company = held
+    sell_intents.create(user.id, company.id, _data(), NOW)
+    db.session.commit()
+    with pytest.raises(IntegrityError):
+        _raw_intent(user.id, company.id, 'buy', None)
+    db.session.rollback()
+
+
+def test_a_sell_row_must_say_full_exit_or_trim(held):
+    user, company = held
+    with pytest.raises(IntegrityError, match='ck_trade_intent_sell_full_exit'):
+        _raw_intent(user.id, company.id, 'sell', None)
+    db.session.rollback()
 
 
 def test_create_refuses_someone_elses_company(held):
