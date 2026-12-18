@@ -63,7 +63,7 @@ def _update(user_id, company_id, price=None):
 def held(app_context, monkeypatch):
     """A EUR investor with 1,000 XYZ.DE bought 100 days ago at €10, now €12."""
     monkeypatch.setattr(CurrencyService, 'get_exchange_rate', classmethod(
-        lambda cls, f, t, d=None: Decimal('1')))
+        lambda cls, f, t, d=None, strict=False: Decimal('1')))
     user = _make_user()
     user.base_currency = 'EUR'
     company = _make_company(user.id, name='XYZ Kleinwerte AG', ticker='XYZ.DE')

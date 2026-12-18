@@ -30,8 +30,10 @@ from app.models import (
 from app import db
 from app.models.portfolio import CORPORATE_LEG_LABELS
 from app.services.background_tasks import BackgroundTaskService
-from app.services.currency_service import CurrencyService
-from app.services.transaction_service import TransactionService, corporate_action_guard_error
+from app.services.currency_service import CurrencyService, ExchangeRateUnavailable
+from app.services.transaction_service import (
+    UNKNOWN_CURRENCY_MESSAGE, TransactionService, corporate_action_guard_error,
+)
 from app.services.cash_service import CashService
 from app.services.decision_journals import current_opening_decision, inherited_thesis
 from app.services.findings import MUST_EXIT
@@ -302,6 +304,20 @@ def _add_transaction_context():
                 'ticker': pos.company.ticker_symbol
             }
 
+    # The currency each company's form starts with: the latest BUY or SELL's, else the ticker's
+    traded = {}
+    for company_id, currency in (db.session.query(Transaction.company_id, Transaction.currency)
+                                 .filter(Transaction.user_id == current_user.id,
+                                         Transaction.type.in_(('BUY', 'SELL')),
+                                         Transaction.currency.isnot(None))
+                                 .order_by(Transaction.date, Transaction.id)):
+        traded[company_id] = currency
+    company_currencies = {
+        c.id: {'currency': traded[c.id], 'source': 'trades'} if c.id in traded else
+              {'currency': CurrencyService.detect_currency_from_ticker(c.ticker_symbol), 'source': 'ticker'}
+        for c in companies
+    }
+
     # Check which companies have research
     companies_with_research = set()
     research_projects = ResearchProject.query.filter_by(user_id=current_user.id).all()
@@ -344,6 +360,9 @@ def _add_transaction_context():
         'preselected_type': _preselected_type(),
         'user_currency': current_user.base_currency,
         'currency_symbol': CurrencyService.get_currency_symbol(current_user.base_currency),
+        'currency_options': CurrencyService.currency_options(),
+        'currency_symbols': CurrencyService.CURRENCY_SYMBOLS,
+        'company_currencies': company_currencies,
         # Live sell decisions: a note on a SELL, a warning on a BUY
         'sell_intent_notes': sell_intents.transaction_notes(current_user.id),
     }
@@ -393,6 +412,16 @@ def add_transaction():
                           show_warning=False,
                           form_data=None,
                           **_add_transaction_context())
+
+
+def _edit_rate(transaction, currency, new_date):
+    """The rate for an edited transaction: the one it was recorded with while its date and currency
+    stay the same, else that day's rate (strict: raises ExchangeRateUnavailable)."""
+    if (transaction.exchange_rate is not None and new_date == transaction.date
+            and currency == transaction.currency):
+        return Decimal(str(transaction.exchange_rate))
+    return CurrencyService.get_exchange_rate(
+        from_currency=currency, to_currency=current_user.base_currency, rate_date=new_date, strict=True)
 
 
 def _redirect_to_action(transaction):
@@ -449,12 +478,16 @@ def edit_transaction(transaction_id):
                     flash('Cash amount must be greater than zero', 'error')
                     return redirect(url_for('portfolio.edit_transaction', transaction_id=transaction_id))
 
-                # Currency conversion
-                exchange_rate = CurrencyService.get_exchange_rate(
-                    from_currency=currency,
-                    to_currency=current_user.base_currency,
-                    rate_date=transaction_date
-                )
+                if currency not in CurrencyService.CURRENCY_NAMES:
+                    flash(UNKNOWN_CURRENCY_MESSAGE, 'error')
+                    return redirect(url_for('portfolio.edit_transaction', transaction_id=transaction_id))
+
+                # Currency conversion: the stored rate stays unless the date or currency changed
+                try:
+                    exchange_rate = _edit_rate(transaction, currency, transaction_date)
+                except ExchangeRateUnavailable as e:
+                    flash(str(e), 'error')
+                    return redirect(url_for('portfolio.edit_transaction', transaction_id=transaction_id))
                 cash_amount_base = cash_amount * exchange_rate
 
                 # Update transaction
@@ -495,15 +528,15 @@ def edit_transaction(transaction_id):
                             flash(guard_error, 'error')
                             return redirect(url_for('portfolio.edit_transaction', transaction_id=transaction_id))
 
-                # Recalculate base currency values
+                # Recalculate base currency values: the stored rate stays unless the date changed
                 tx_currency = (transaction.currency
                                or transaction.company.reporting_currency
                                or CurrencyService.detect_currency_from_ticker(transaction.company.ticker_symbol))
-                exchange_rate = CurrencyService.get_exchange_rate(
-                    from_currency=tx_currency,
-                    to_currency=current_user.base_currency,
-                    rate_date=transaction_date
-                )
+                try:
+                    exchange_rate = _edit_rate(transaction, tx_currency, transaction_date)
+                except ExchangeRateUnavailable as e:
+                    flash(str(e), 'error')
+                    return redirect(url_for('portfolio.edit_transaction', transaction_id=transaction_id))
 
                 # Update transaction
                 transaction.date = transaction_date

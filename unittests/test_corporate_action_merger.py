@@ -40,7 +40,7 @@ USD_TO_EUR = Decimal('0.9')
 def held(app_context, monkeypatch):
     """A EUR investor holding 100 VAL (USD) bought at $40 (EUR 36), and RIG not yet held."""
     monkeypatch.setattr(CurrencyService, 'get_exchange_rate', classmethod(
-        lambda cls, f, t, d=None: Decimal('1') if f == t else USD_TO_EUR))
+        lambda cls, f, t, d=None, strict=False: Decimal('1') if f == t else USD_TO_EUR))
     user = _make_user()
     user.base_currency = 'EUR'
     val = _make_company(user.id, name='Valaris', ticker='VAL')

@@ -104,7 +104,9 @@
                                 data-position-shares="{% if company.id in existing_positions %}{{ existing_positions[company.id].shares }}{% endif %}"
                                 data-position-cost="{% if company.id in existing_positions %}{{ existing_positions[company.id].avg_cost }}{% endif %}"
                                 data-needs-journal="{% if (company.id not in existing_positions and company.id not in companies_with_research) or (show_warning and form_data and form_data.company_id|int == company.id) %}true{% else %}false{% endif %}"
-                                data-ticker="{{ company.ticker_symbol }}">
+                                data-ticker="{{ company.ticker_symbol }}"
+                                data-currency="{{ company_currencies[company.id].currency }}"
+                                data-currency-source="{{ company_currencies[company.id].source }}">
                                 {{ company.ticker_symbol }} - {{ company.name }}{% if company.id in
                                 existing_positions %} ({{ existing_positions[company.id].shares }} shares){% endif
                                 %}
@@ -123,30 +125,24 @@
                         </div>
                     </div>
 
-                    <!-- Currency Selection (Auto-detected from ticker) -->
+                    <!-- Currency: starts at the currency of your earlier trades in the company, else the ticker's -->
                     <div class="mb-3">
                         <label for="currency" class="form-label fw-semibold">Currency <span
                                 class="text-danger">*</span></label>
+                        {% set chosen_currency = form_data.currency if form_data else user_currency %}
                         <select class="form-select" id="currency" name="currency" required>
-                            <option value="USD" {% if (form_data.currency if form_data else user_currency) == 'USD' %}selected{% endif %}>USD - US Dollar ($)</option>
-                            <option value="EUR" {% if (form_data.currency if form_data else user_currency) == 'EUR' %}selected{% endif %}>EUR - Euro (€)</option>
-                            <option value="GBP" {% if (form_data.currency if form_data else user_currency) == 'GBP' %}selected{% endif %}>GBP - British Pound (£)</option>
-                            <option value="JPY" {% if (form_data.currency if form_data else user_currency) == 'JPY' %}selected{% endif %}>JPY - Japanese Yen (¥)</option>
-                            <option value="CAD" {% if (form_data.currency if form_data else user_currency) == 'CAD' %}selected{% endif %}>CAD - Canadian Dollar (C$)</option>
-                            <option value="AUD" {% if (form_data.currency if form_data else user_currency) == 'AUD' %}selected{% endif %}>AUD - Australian Dollar (A$)</option>
-                            <option value="CHF" {% if (form_data.currency if form_data else user_currency) == 'CHF' %}selected{% endif %}>CHF - Swiss Franc</option>
-                            <option value="CNY" {% if (form_data.currency if form_data else user_currency) == 'CNY' %}selected{% endif %}>CNY - Chinese Yuan (¥)</option>
-                            <option value="HKD" {% if (form_data.currency if form_data else user_currency) == 'HKD' %}selected{% endif %}>HKD - Hong Kong Dollar (HK$)</option>
-                            <option value="INR" {% if (form_data.currency if form_data else user_currency) == 'INR' %}selected{% endif %}>INR - Indian Rupee (₹)</option>
-                            <option value="KRW" {% if (form_data.currency if form_data else user_currency) == 'KRW' %}selected{% endif %}>KRW - South Korean Won (₩)</option>
-                            <option value="SEK" {% if (form_data.currency if form_data else user_currency) == 'SEK' %}selected{% endif %}>SEK - Swedish Krona (kr)</option>
-                            <option value="NOK" {% if (form_data.currency if form_data else user_currency) == 'NOK' %}selected{% endif %}>NOK - Norwegian Krone (kr)</option>
-                            <option value="DKK" {% if (form_data.currency if form_data else user_currency) == 'DKK' %}selected{% endif %}>DKK - Danish Krone (kr)</option>
+                            {% for code, name, symbol in currency_options %}
+                            <option value="{{ code }}" {% if chosen_currency == code %}selected{% endif %}>{{ code }} - {{ name }}{% if symbol != code %} ({{ symbol }}){% endif %}</option>
+                            {% endfor %}
                         </select>
                         <div class="form-text" id="currencyHint">
                             <i class="bi bi-info-circle me-1"></i>
-                            <span id="currencyDetection">Currency will be auto-detected based on the company
-                                ticker</span>
+                            <span id="currencyDetection">Pick a company and its currency is filled in.</span>
+                        </div>
+                        <div class="form-text text-warning" id="currencyMismatch" hidden></div>
+                        <div class="form-text" id="currencyPence" hidden>
+                            <i class="bi bi-info-circle me-1"></i>London prices are quoted in pence. Enter the price
+                            in pounds: 1,234p is £12.34.
                         </div>
                     </div>
 
@@ -157,7 +153,8 @@
                                 <i class="bi bi-info-circle me-2"></i>Adding to Existing Position
                             </h6>
                             <p class="mb-2">You currently own <strong id="current_shares">0</strong> shares at an
-                                average cost of <strong><span id="currencySymbolAvgCost">{{ currency_symbol }}</span><span id="current_avg_cost">0.00</span></strong> per share.
+                                average cost of <strong>{{ currency_symbol }}<span id="current_avg_cost">0.00</span></strong> per share
+                                (in your base currency, {{ user_currency }}).
                             </p>
                             <hr>
 
@@ -483,24 +480,8 @@
         }, 3000);
     }
 
-    // Currency symbol mapping
-    const CURRENCY_SYMBOLS = {
-        'USD': '$',
-        'EUR': '€',
-        'GBP': '£',
-        'JPY': '¥',
-        'CAD': 'C$',
-        'AUD': 'A$',
-        'CHF': 'CHF',
-        'CNY': '¥',
-        'HKD': 'HK$',
-        'INR': '₹',
-        'KRW': '₩',
-        'SEK': 'kr',
-        'NOK': 'kr',
-        'DKK': 'kr',
-    };
-
+    // Currency symbol mapping (CurrencyService.CURRENCY_SYMBOLS)
+    const CURRENCY_SYMBOLS = {{ currency_symbols | tojson }};
     // Update currency symbols in UI
     function updateCurrencySymbols() {
         const currency = document.getElementById('currency').value;
@@ -511,9 +492,7 @@
         document.getElementById('currencySymbolTotal').textContent = symbol;
         document.getElementById('currencySymbolCash').textContent = symbol;
 
-        const avgCostEl = document.getElementById('currencySymbolAvgCost');
-        if (avgCostEl) avgCostEl.textContent = symbol;
-
+        updateCurrencyChecks();
         updateTransactionTotal();
     }
 
@@ -541,56 +520,54 @@
         document.getElementById('transaction_total').textContent = total.toFixed(2);
     }
 
-    // Detect currency from ticker symbol
-    function detectCurrencyFromTicker(ticker) {
-        if (!ticker) return 'USD';
-
-        const TICKER_CURRENCY_MAP = {
-            '.DE': 'EUR', '.PA': 'EUR', '.AS': 'EUR', '.BR': 'EUR', '.MC': 'EUR', '.MI': 'EUR', '.HE': 'EUR',
-            '.L': 'GBP',
-            '.SW': 'CHF',
-            '.T': 'JPY',
-            '.TO': 'CAD', '.V': 'CAD',
-            '.HK': 'HKD',
-            '.AX': 'AUD',
-            '.NS': 'INR', '.BO': 'INR',
-            '.KS': 'KRW',
-            '.SZ': 'CNY', '.SS': 'CNY',
-            '.ST': 'SEK',
-            '.CO': 'DKK',
-            '.OL': 'NOK',
-        };
-
-        // Check for exchange suffix
-        for (const [suffix, currency] of Object.entries(TICKER_CURRENCY_MAP)) {
-            if (ticker.toUpperCase().endsWith(suffix)) {
-                return currency;
-            }
-        }
-
-        // Default to USD
-        return 'USD';
+    function selectedCompanyOption() {
+        const companySelect = document.getElementById('company_id');
+        return companySelect.options[companySelect.selectedIndex];
     }
 
-    // Update currency when company is selected
+    // Fill in the company's currency: that of your earlier trades in it, else the ticker's (server-side)
     function updateCurrencyFromCompany(event) {
         // A restored selection keeps the currency the user already chose
-        if (event && event.detail && event.detail.restored) return;
-        const companySelect = document.getElementById('company_id');
-        const selectedOption = companySelect.options[companySelect.selectedIndex];
-        const ticker = selectedOption.getAttribute('data-ticker');
-
-        if (ticker) {
-            const detectedCurrency = detectCurrencyFromTicker(ticker);
-            document.getElementById('currency').value = detectedCurrency;
-
-            // Update hint
-            const currencyName = document.getElementById('currency').options[document.getElementById('currency').selectedIndex].text;
-            document.getElementById('currencyDetection').innerHTML =
-                `Auto-detected from ticker <strong>${ticker}</strong>: <strong>${currencyName}</strong>`;
-
-            updateCurrencySymbols();
+        if (event && event.detail && event.detail.restored) {
+            updateCurrencyChecks();
+            return;
         }
+        const option = selectedCompanyOption();
+        const currency = option && option.getAttribute('data-currency');
+        if (!currency) {
+            updateCurrencyChecks();
+            return;
+        }
+        const select = document.getElementById('currency');
+        select.value = currency;
+        const ticker = option.getAttribute('data-ticker') || '';
+        const name = select.options[select.selectedIndex] ? select.options[select.selectedIndex].text : currency;
+        const detection = document.getElementById('currencyDetection');
+        if (detection) {
+            const from = option.getAttribute('data-currency-source') === 'trades'
+                ? 'From your earlier trades in ' : 'From the ticker ';
+            detection.textContent = from + ticker + ': ' + name;
+        }
+        updateCurrencySymbols();
+    }
+
+    // A sale in another currency than the earlier trades, and London's pence quotes
+    function updateCurrencyChecks() {
+        const option = selectedCompanyOption();
+        const checked = document.querySelector('input[name="type"]:checked');
+        const type = checked ? checked.value : '';
+        const currency = document.getElementById('currency').value;
+        const ticker = ((option && option.getAttribute('data-ticker')) || '').toUpperCase();
+        const traded = option && option.getAttribute('data-currency-source') === 'trades'
+            ? option.getAttribute('data-currency') : '';
+        const mismatch = document.getElementById('currencyMismatch');
+        const mismatched = (type === 'SELL' || type === 'BUY') && traded && traded !== currency;
+        mismatch.hidden = !mismatched;
+        mismatch.textContent = mismatched
+            ? 'You traded ' + ticker + ' in ' + traded + ' before. Check that ' + currency + ' is the currency of this trade.'
+            : '';
+        const isCash = type === 'DEPOSIT' || type === 'WITHDRAWAL';
+        document.getElementById('currencyPence').hidden = isCash || !(ticker.endsWith('.L') && currency === 'GBP');
     }
 
     // Update labels and field visibility based on transaction type
@@ -660,7 +637,7 @@
             // Restore currency hint
             if (currencyHint) {
                 currencyHint.innerHTML = '<i class="bi bi-info-circle me-1"></i>' +
-                    '<span id="currencyDetection">Currency will be auto-detected based on the company ticker</span>';
+                    '<span id="currencyDetection">Pick a company and its currency is filled in.</span>';
             }
 
             // Restore required attributes
@@ -706,6 +683,7 @@
 
     document.querySelectorAll('input[name="type"]').forEach(radio => {
         radio.addEventListener('change', updateLabels);
+        radio.addEventListener('change', updateCurrencyChecks);
     });
 
     // A pending sell decision on the chosen company: a note on a SELL, a warning on a BUY
@@ -999,7 +977,9 @@
                 company_id: parseInt(companyId),
                 transaction_type: transactionType,
                 quantity: parseFloat(quantity),
-                price_per_share: parseFloat(pricePerShare)
+                price_per_share: parseFloat(pricePerShare),
+                currency: document.getElementById('currency').value,
+                date: document.getElementById('date').value || null
             })
         })
         .then(response => response.json())

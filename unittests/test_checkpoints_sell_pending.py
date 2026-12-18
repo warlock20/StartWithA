@@ -42,7 +42,7 @@ JSON = {'Content-Type': 'application/json'}
 def pro(client_logged_in, monkeypatch):
     """A pro EUR investor holding 1,500 XYZ.DE at €11.52, with an overdue checkpoint and no exit rule."""
     monkeypatch.setattr(CurrencyService, 'get_exchange_rate', classmethod(
-        lambda cls, f, t, d=None: Decimal('1')))
+        lambda cls, f, t, d=None, strict=False: Decimal('1')))
     client, uid = client_logged_in
     user = db.session.get(User, uid)
     user.subscription_tier = 'pro'
