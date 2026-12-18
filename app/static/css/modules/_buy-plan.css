@@ -398,29 +398,30 @@
     gap: 8px;
 }
 
-.bp-pill--filled,
-.cp-pill--building,
-.cp-kind--buy_zone {
+/* .cp-pill. prefixed: the Checkpoints page's own pill colours load after core */
+.cp-pill.bp-pill--filled,
+.cp-pill.cp-pill--building,
+.cp-pill.cp-kind--buy_zone {
     background: #dcfce7;
     color: #166534;
 }
 
-.bp-pill--above,
-.bp-pill--near,
-.cp-kind--buy_overshoot {
+.cp-pill.bp-pill--above,
+.cp-pill.bp-pill--near,
+.cp-pill.cp-kind--buy_overshoot {
     background: var(--warning-50);
     color: #92400e;
 }
 
-.bp-pill--partial,
-.bp-pill--zone,
-.cp-kind--buy_review {
+.cp-pill.bp-pill--partial,
+.cp-pill.bp-pill--zone,
+.cp-pill.cp-kind--buy_review {
     background: var(--success-50);
     color: var(--success-600);
 }
 
-.bp-pill--waiting,
-.bp-pill--skipped {
+.cp-pill.bp-pill--waiting,
+.cp-pill.bp-pill--skipped {
     background: var(--gray-100);
     color: var(--gray-600);
 }
@@ -515,4 +516,16 @@
     font-size: var(--font-size-sm);
     font-weight: 600;
     cursor: pointer;
+}
+
+/* The pill shape outside the Checkpoints page (company page, add-transaction note) */
+.bp-company .cp-pill,
+.buy-plan-note .cp-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 9px;
+    border-radius: var(--radius-pill);
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
 }
