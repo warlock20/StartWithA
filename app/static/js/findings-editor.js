@@ -6,7 +6,8 @@
 // code 'last_exit_rule'); the Must Exit form then opens in replace mode.
 // Must-exit rows have a "Still valid" button that stamps last_reviewed.
 // When the page passes exit-watch state, a must-exit row also shows its latest check; while
-// the rule alerts it has Sell / Hold anyway (or Still holding), which post to .../hold.
+// the rule alerts it has Decide to sell (records the decision; the sale is recorded later on the
+// transaction page) and Hold anyway (or Still holding), which posts to .../hold.
 (function () {
     var LONG_TEXT_CHARS = 150;
     var LONG_TEXT_LINES = 3;
@@ -215,9 +216,44 @@
 
             var holdOpen = e.target.closest('.finding-exit-hold-open');
             if (holdOpen) {
-                var holdForm = holdOpen.closest('.finding-exit-status').querySelector('.finding-exit-hold-form');
+                var holdStatus = holdOpen.closest('.finding-exit-status');
+                var holdForm = holdStatus.querySelector('.finding-exit-hold-form');
                 holdForm.hidden = !holdForm.hidden;
-                if (!holdForm.hidden) holdForm.querySelector('.finding-exit-reason').focus();
+                if (!holdForm.hidden) {
+                    closeSellForm(holdStatus.querySelector('.finding-exit-sell-form'));
+                    holdForm.querySelector('.finding-exit-reason').focus();
+                }
+                return;
+            }
+
+            var sellOpen = e.target.closest('.finding-exit-sell-open');
+            if (sellOpen) {
+                var sellStatus = sellOpen.closest('.finding-exit-status');
+                var sellForm = sellStatus.querySelector('.finding-exit-sell-form');
+                if (!sellForm.hidden) {
+                    closeSellForm(sellForm);
+                    return;
+                }
+                var otherHold = sellStatus.querySelector('.finding-exit-hold-form');
+                if (otherHold) {
+                    otherHold.reset();
+                    otherHold.hidden = true;
+                }
+                sellForm.hidden = false;
+                sellOpen.setAttribute('aria-expanded', 'true');
+                sellForm.querySelector('.finding-exit-amount-btn[aria-pressed="true"]').focus();
+                return;
+            }
+
+            var sellCancel = e.target.closest('.finding-exit-sell-cancel');
+            if (sellCancel) {
+                closeSellForm(sellCancel.closest('.finding-exit-sell-form'));
+                return;
+            }
+
+            var amount = e.target.closest('.finding-exit-amount-btn');
+            if (amount) {
+                pickAmount(amount);
                 return;
             }
 
@@ -273,6 +309,11 @@
         });
 
         grid.addEventListener('keydown', function (e) {
+            var openSell = e.target.closest('.finding-exit-sell-form');
+            if (openSell && e.key === 'Escape') {
+                closeSellForm(openSell);
+                return;
+            }
             var holdForm = e.target.closest('.finding-exit-hold-form');
             if (holdForm && e.key === 'Escape') {
                 holdForm.reset();
@@ -288,6 +329,85 @@
                 form.requestSubmit();
             }
         });
+
+        // Decide to sell form: Full exit or Trim (with a %), review date, optional limit and note
+        function closeSellForm(form) {
+            if (!form || form.hidden) return;
+            form.hidden = true;
+            var opener = form.closest('.finding-exit-status').querySelector('.finding-exit-sell-open');
+            if (opener) opener.setAttribute('aria-expanded', 'false');
+        }
+
+        function pickAmount(button) {
+            var form = button.closest('.finding-exit-sell-form');
+            var full = button.dataset.full === 'true';
+            form.querySelectorAll('.finding-exit-amount-btn').forEach(function (b) {
+                b.setAttribute('aria-pressed', b === button ? 'true' : 'false');
+            });
+            var trim = form.querySelector('.finding-exit-trim');
+            trim.hidden = full;
+            trim.querySelector('input').required = !full;
+        }
+
+        function sellLabel(form) {
+            var full = form.querySelector('.finding-exit-amount-btn[aria-pressed="true"]').dataset.full === 'true';
+            return full ? 'Full exit' : 'Trim ' + Number(form.querySelector('[name="target_pct"]').value) + '%';
+        }
+
+        // Decide to sell: save the decision for this rule, then show "Sell pending" with Record a sale
+        function submitSell(form) {
+            if (!form.reportValidity()) return;
+            var status = form.closest('.finding-exit-status');
+            var full = form.querySelector('.finding-exit-amount-btn[aria-pressed="true"]').dataset.full === 'true';
+            var body = {
+                company_id: Number(form.dataset.companyId),
+                full_exit: full,
+                reason_kind: 'exit_rule',
+                rule_id: Number(status.dataset.ruleId),
+                review_on: form.querySelector('[name="review_on"]').value,
+                limit_price: form.querySelector('[name="limit_price"]').value.trim(),
+                reason_note: form.querySelector('[name="reason_note"]').value.trim()
+            };
+            if (!full) body.target_pct = form.querySelector('[name="target_pct"]').value;
+            var button = form.querySelector('button[type="submit"]');
+            button.disabled = true;
+            fetch(form.dataset.url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body)
+            })
+                .then(function (r) { return readJson(r, 'Could not save'); })
+                .then(function (data) {
+                    if (!data.success) throw new Error(data.error || data.message || 'Could not save');
+                    showSellPending(status, form, sellLabel(form) + ' decided today');
+                    notify('Decision saved. Record the sale when it happens.', 'success');
+                })
+                .catch(function (err) { notify(err.message, 'error'); })
+                .finally(function () { button.disabled = false; });
+        }
+
+        function showSellPending(status, form, summary) {
+            var line = document.createElement('p');
+            line.className = 'finding-exit-held finding-exit-selling';
+            var label = document.createElement('strong');
+            label.textContent = 'Sell pending:';
+            line.appendChild(label);
+            line.appendChild(document.createTextNode(' ' + summary));
+            var actions = document.createElement('div');
+            actions.className = 'finding-exit-actions';
+            [[form.dataset.recordUrl, 'Record a sale'], [form.dataset.manageUrl, 'Change or cancel']].forEach(function (link) {
+                var a = document.createElement('a');
+                a.className = 'action-btn';
+                a.href = link[0];
+                a.textContent = link[1];
+                actions.appendChild(a);
+            });
+            status.querySelectorAll('.finding-exit-actions, .finding-exit-hold-form, .finding-exit-held').forEach(function (el) {
+                el.remove();
+            });
+            form.replaceWith(line);
+            line.after(actions);
+        }
 
         // Hold anyway / Still holding: save, then replace the buttons with the "Held through" line
         function submitHold(form) {
@@ -316,6 +436,8 @@
                     if (old) old.remove();
                     status.insertBefore(held, status.querySelector('.finding-exit-actions'));
                     status.querySelector('.finding-exit-actions').remove();
+                    var sellForm = status.querySelector('.finding-exit-sell-form');
+                    if (sellForm) sellForm.remove();
                     form.remove();
                 })
                 .catch(function (err) { notify(err.message, 'error'); })
@@ -323,6 +445,12 @@
         }
 
         grid.addEventListener('submit', function (e) {
+            var sellForm = e.target.closest('.finding-exit-sell-form');
+            if (sellForm) {
+                e.preventDefault();
+                submitSell(sellForm);
+                return;
+            }
             var holdForm = e.target.closest('.finding-exit-hold-form');
             if (holdForm) {
                 e.preventDefault();

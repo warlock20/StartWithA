@@ -745,6 +745,22 @@ def buy_warning(intent: SellIntent, ticker: str) -> str:
             'Cancel it on the Checkpoints page if you have changed your mind.')
 
 
+def _sold_now(user_id: int, intents: dict) -> dict:
+    """{company_id: % sold}, computed fresh from the SELL transactions (nothing is saved)."""
+    transactions = _transactions_for(user_id, intents, ('SELL',))
+    return {company_id: round(fraction_sold(counted_sells(intent, transactions.get(company_id, []))) * 100, 2)
+            for company_id, intent in intents.items()}
+
+
+def company_summary(user_id: int, company_id: int) -> Optional[str]:
+    """'Full exit decided 18 Dec 2026 · 40% sold' for the company page, or None with no live decision."""
+    intent = live_for(user_id, [company_id]).get(company_id)
+    if intent is None:
+        return None
+    sold = _sold_now(user_id, {company_id: intent})[company_id]
+    return f'{target_label(intent)} decided {format_day(intent.decided_on)} · {_pct_label(sold)} sold'
+
+
 def transaction_notes(user_id: int) -> dict:
     """{company_id: {'sell': note, 'buy': warning}} for the add-transaction form, one per live intent.
 
@@ -757,11 +773,11 @@ def transaction_notes(user_id: int) -> dict:
     companies = {c.id: c for c in Company.query.filter(Company.id.in_(list(intents)))}
     positions = {p.company_id: p for p in PortfolioPosition.query.filter(
         PortfolioPosition.user_id == user_id, PortfolioPosition.company_id.in_(list(intents)))}
-    transactions = _transactions_for(user_id, intents, ('SELL',))
+    sold_by_company = _sold_now(user_id, intents)
     notes = {}
     for company_id, intent in intents.items():
         company, position = companies.get(company_id), positions.get(company_id)
-        sold = round(fraction_sold(counted_sells(intent, transactions.get(company_id, []))) * 100, 2)
+        sold = sold_by_company[company_id]
         shares = int(position.total_shares or 0) if position else 0
         target = 'full exit' if intent.full_exit else f'trim {_pct_label(intent.target_pct)}'
         notes[company_id] = {

@@ -205,8 +205,7 @@ def test_a_passed_review_date_adds_a_sell_review_item(pro):
     assert f'/portfolio/sell-intents/{intent_id}/cancel' in html
 
 
-def test_triggered_exit_rule_offers_decide_to_sell(pro):
-    client, uid, cid = pro
+def _triggered_rule(uid, cid):
     rule = JournalEntry(user_id=uid, company_id=cid, entry_type=MUST_EXIT,
                         title='Order backlog falls two quarters in a row', content='Order backlog falls')
     db.session.add(rule)
@@ -219,6 +218,19 @@ def test_triggered_exit_rule_offers_decide_to_sell(pro):
     db.session.flush()
     episodes.record_check(rule, None, insight, 'triggered', NOW)
     db.session.commit()
+    return rule
+
+
+def _exit_card(client, cid, rule_id):
+    """The Must Exit card of a rule on the company page."""
+    html = client.get(f'/companies/{cid}').get_data(as_text=True)
+    start = html.index(f'<li data-finding-id="{rule_id}">')
+    return html[start:html.index('</li>', start)]
+
+
+def test_triggered_exit_rule_offers_decide_to_sell(pro):
+    client, uid, cid = pro
+    rule = _triggered_rule(uid, cid)
 
     html = _page(client, 'action')
     lane = html[html.index('data-kind="exit_triggered"'):]
@@ -253,3 +265,55 @@ def test_add_transaction_shows_the_sell_note_and_the_buy_warning(pro):
     day = sell_intents.format_day(TODAY)
     assert f'Part of your sell decision from {day}: full exit, 40% sold so far, 900 shares left.' in html
     assert f'You have a pending decision to sell XYZ.DE (since {day}).' in html
+
+
+# Company page: the Must Exit card
+
+def test_must_exit_card_offers_decide_to_sell_then_shows_sell_pending(pro):
+    client, uid, cid = pro
+    rule = _triggered_rule(uid, cid)
+    card = _exit_card(client, cid, rule.id)
+    assert 'Decide to sell</button>' in card
+    assert 'Hold anyway</button>' in card
+    assert 'finding-exit-sell"' not in card  # no straight-to-transaction Sell link
+    assert 'data-url="/portfolio/sell-intents"' in card
+    assert f'data-company-id="{cid}"' in card
+    assert f'value="{(TODAY + timedelta(days=14)).isoformat()}"' in card  # review date default
+    assert 'Limit price (EUR), optional' in card
+    assert 'What is stopping the sale' not in card
+
+    response = _decide(client, cid, reason_kind='exit_rule', rule_id=rule.id, full_exit=False, target_pct=40)
+    assert response.status_code == 200, response.get_json()
+    card = _exit_card(client, cid, rule.id)
+    day = sell_intents.format_day(TODAY)
+    assert f'<strong>Sell pending:</strong> Trim 40% decided {day} · 0% sold' in card
+    assert f'/portfolio/transaction/add?company_id={cid}&amp;type=SELL' in card
+    assert 'Record a sale' in card
+    assert f'/portfolio/checkpoints?tab=positions#cp-card-{cid}' in card
+    assert 'Decide to sell</button>' not in card
+
+
+def test_must_exit_card_without_the_feature_keeps_the_sell_link(pro):
+    client, uid, cid = pro
+    rule = _triggered_rule(uid, cid)
+    db.session.get(User, uid).subscription_tier = 'amateur'
+    db.session.commit()
+    card = _exit_card(client, cid, rule.id)
+    assert 'Decide to sell' not in card
+    assert 'finding-exit-sell"' in card
+    assert 'Hold anyway</button>' in card
+
+
+def test_company_summary_counts_sales_since_the_decision(pro):
+    client, uid, cid = pro
+    assert sell_intents.company_summary(uid, cid) is None
+    _decide(client, cid)
+    db.session.add(Transaction(
+        user_id=uid, company_id=cid, type='SELL', date=TODAY, quantity=600, currency='EUR',
+        price_per_share=Decimal('11.5'), price_per_share_base=Decimal('11.5'), exchange_rate=Decimal('1'),
+        fees=Decimal('0'), fees_base=Decimal('0')))
+    db.session.flush()
+    update_portfolio_position_for_company(cid, uid)
+    db.session.commit()
+    day = sell_intents.format_day(TODAY)
+    assert sell_intents.company_summary(uid, cid) == f'Full exit decided {day} · 40% sold'

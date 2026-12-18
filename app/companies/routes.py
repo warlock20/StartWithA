@@ -58,6 +58,7 @@ from app.services.duplicate_detection import DuplicateDetectionService
 from app.services.sector_service import SectorService
 from app.services.export_service import export_company_journey, safe_name
 from app.services.exit_watch import episodes as exit_episodes, view as exit_view
+from app.services import sell_intents
 from app.services.findings import FINDING_TYPES, GREEN_FLAG, MUST_EXIT, RED_FLAG, finding_entries
 from app.companies import companies_bp
 from app.celery_tasks import fetch_financial_data_task, fetch_sec_filings_task
@@ -725,6 +726,9 @@ def company_detail(company_id):
         'company_detail.html',
         company=company,
         exit_watch=_exit_watch_states(journey_data['findings']),
+        # The live decision to sell, shown on its Must Exit rules: 'Full exit decided 18 Dec 2026 · 0% sold'
+        sell_pending_summary=sell_intents.company_summary(current_user.id, company_id),
+        sell_review_default=sell_intents.default_review_on(now_utc().date()).isoformat(),
         # Dashboard data
         intrinsic_display_value=intrinsic_display_value,
         intrinsic_unit=intrinsic_unit,
