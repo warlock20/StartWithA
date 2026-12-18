@@ -466,8 +466,9 @@ def _refresh(intent: SellIntent, position: Optional[PortfolioPosition], transact
             return
         if not intent.full_exit and sold_pct >= float(intent.target_pct):
             return
-        # The filling sale was deleted or edited: re-open, unless another decision is live by now.
-        others = live_for(intent.user_id, [intent.company_id])
+        # The filling sale was deleted or edited: re-open, unless another decision (of either side,
+        # a buy plan included) is live by now: at most one live intent per company.
+        others = live_any(intent.user_id, [intent.company_id])
         if others and others[intent.company_id].id != intent.id:
             return
         intent.status = PARTIAL if sold_pct > 0 else OPEN

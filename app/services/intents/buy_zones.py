@@ -20,7 +20,9 @@ The nightly watchlist check (watchlist_targets.check_all_targets) fetches each t
 hands the fetch to apply_fetch for every live buy intent of that ticker. A close at or below a
 tranche's limit opens an episode; resolve() records a purchase (bought) and the grace period
 (ignored); not_now() records the user's no. An episode closes when the close rises clear of the
-limit (ran_away while still pending), on a purchase, or when the plan changes.
+limit (ran_away while still pending), on a purchase into its own tranche, or when the plan
+changes. A purchase for the plan that lands in another tranche answers the episode (bought) but
+leaves it open, so the next close in the zone does not ask again.
 
 Uses the models and intents.core only, so intents.buy can import it. Nothing here commits.
 """
@@ -185,11 +187,14 @@ def resolve(user_id: int, now: datetime, bought_on: dict, plan_bought_on: Option
     bought_on: {tranche id: dates of the purchases poured into that tranche}; plan_bought_on:
     {intent id: dates of all the plan's counted purchases} (both from intents.buy.resolve). A
     purchase on or after the day an episode opened answers it:
-    - while the alert waits for an answer (pending or ignored), any purchase for the plan does.
-      Tranches fill in order, so a purchase made for this zone often lands in an earlier tranche
-      that is not full yet (an at-market first tranche, say) and never reaches this one.
-    - after Not now, only a purchase into the episode's own tranche does: a top-up of another
-      tranche keeps the user's no.
+    - a purchase into the episode's own tranche answers and closes it, whatever the response. The
+      next close in the zone opens a new episode for what is left of the tranche (a Not now carries
+      over, see _carry_not_now).
+    - while the alert waits for an answer (pending or ignored), any other purchase for the plan
+      answers it too: tranches fill in order, so a purchase made for this zone often lands in an
+      earlier tranche that is not full yet (an at-market first tranche, say). The episode stays
+      open, answered, so the zone is not asked about again while the price stays in it.
+    - after Not now, a top-up of another tranche keeps the user's no.
     """
     plan_bought_on = plan_bought_on or {}
     episodes = BuyZoneEpisode.query.filter(BuyZoneEpisode.user_id == user_id,
@@ -204,12 +209,13 @@ def resolve(user_id: int, now: datetime, bought_on: dict, plan_bought_on: Option
         intent = intents.get(episode.intent_id)
         tranche = tranches.get(episode.tranche_id)
         opened_on = episode.opened_at.date()
-        days = (bought_on.get(episode.tranche_id, []) if episode.response == NOT_NOW
-                else plan_bought_on.get(episode.intent_id, []))
-        bought = intent is not None and any(day >= opened_on for day in days)
-        if bought:
-            episode.response = BOUGHT
-            episode.responded_at = when
+        into_tranche = intent is not None and any(day >= opened_on for day in bought_on.get(episode.tranche_id, []))
+        for_plan = (intent is not None and episode.response in ALERTING
+                    and any(day >= opened_on for day in plan_bought_on.get(episode.intent_id, [])))
+        if into_tranche:
+            if episode.response != BOUGHT:
+                episode.response = BOUGHT
+                episode.responded_at = when
             _close(episode, 'bought', now)
             changed = True
         elif intent is None or intent.status not in LIVE_STATUSES:
@@ -217,6 +223,10 @@ def resolve(user_id: int, now: datetime, bought_on: dict, plan_bought_on: Option
             changed = True
         elif tranche is None or tranche.status in (SKIPPED, T_FILLED):
             _close(episode, 'tranche_changed', now)
+            changed = True
+        elif for_plan:
+            episode.response = BOUGHT  # answered; open until its tranche gets a purchase or the price leaves
+            episode.responded_at = when
             changed = True
         elif episode.response == PENDING and when - episode.opened_at >= timedelta(days=GRACE_DAYS):
             episode.response = IGNORED

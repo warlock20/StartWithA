@@ -210,8 +210,28 @@ def test_a_purchase_into_an_earlier_tranche_answers_a_pending_alert(plan):
     _buy(user, company, '4200', '8.40')  # all of it into tranche 1, none reaches tranche 2
     buy.resolve(user.id, NOW)
     episode = BuyZoneEpisode.query.one()
-    assert episode.response == 'bought' and episode.close_reason == 'bought'
+    assert episode.response == 'bought' and episode.closed_at is None  # answered, still in the zone
     assert buy_zones.alerting(user.id) == []
+    db.session.commit()
+    _check({'HLG.DE': _metrics(8.3)})  # the next night, still in the zone: not asked again
+    assert BuyZoneEpisode.query.count() == 1 and buy_zones.alerting(user.id) == []
+    _buy(user, company, '3000', '8.30')  # €800 tops up tranche 1, €2,200 reaches tranche 2
+    buy.resolve(user.id, NOW)
+    db.session.refresh(episode)
+    assert episode.close_reason == 'bought'
+
+
+def test_an_answered_alert_asks_again_after_the_price_left_the_zone(plan):
+    user, company, intent = plan
+    _check({'HLG.DE': _metrics(8.4)})
+    _buy(user, company, '4200', '8.40')
+    buy.resolve(user.id, NOW)
+    db.session.commit()
+    _check({'HLG.DE': _metrics(9.0)})  # ran clear of the limit
+    episode = BuyZoneEpisode.query.one()
+    assert episode.response == 'bought' and episode.close_reason == 'left_zone'
+    _check({'HLG.DE': _metrics(8.4)})  # back in a later week: a new question
+    assert [e.response for e in buy_zones.alerting(user.id)] == ['pending']
 
 
 def test_a_top_up_of_another_tranche_does_not_answer_the_alert(plan):

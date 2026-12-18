@@ -234,22 +234,57 @@ def price_in(txn: Transaction, currency: Optional[str], base: str) -> Optional[D
     return price_base / rate if rate else None
 
 
+def limit_changes_for(intent_ids) -> dict:
+    """{tranche_id: [its 'limit' history rows, newest first]}, to judge a purchase by the limit of its day."""
+    intent_ids = list(intent_ids or [])
+    out = {}
+    if not intent_ids:
+        return out
+    rows = (IntentTrancheChange.query
+            .filter(IntentTrancheChange.intent_id.in_(intent_ids), IntentTrancheChange.field == 'limit')
+            .order_by(IntentTrancheChange.changed_at.desc(), IntentTrancheChange.id.desc()))
+    for row in rows:
+        out.setdefault(row.tranche_id, []).append(row)
+    return out
+
+
+def limit_on(tranche: IntentTranche, changes: list, on: date) -> Optional[Decimal]:
+    """The tranche's stored limit (decision-day terms, None at market) as it stood on `on`.
+
+    A change applies from the day it was made: an edit after a purchase never re-judges it, and a
+    limit raised today covers today's purchase. changes: the tranche's limit rows, newest first.
+    """
+    value = tranche.limit_value
+    for change in changes or []:
+        if change.changed_at.date() <= on:
+            break
+        value = change.old_value
+    return Decimal(str(value)) if value is not None else None
+
+
 def _in_episode(episodes: list, on: date) -> bool:
     return any(e.opened_at.date() <= on <= (e.closed_at.date() if e.closed_at else on) for e in episodes)
 
 
 def _judge(intent: BuyIntent, tranche: IntentTranche, txn: Transaction, splits: list, episodes: list,
-           base: str, tolerance: Decimal) -> tuple:
-    """(within plan, price in the limits' currency) for the part of `txn` poured into `tranche`."""
+           base: str, tolerance: Decimal, changes: Optional[list] = None) -> tuple:
+    """(within plan, price in the limits' currency) for the part of `txn` poured into `tranche`,
+    against the limit in force on the trade date."""
     price = price_in(txn, intent.price_currency, base)
-    if tranche.limit_value is None:
+    stored = limit_on(tranche, changes, txn.date)
+    if stored is None:
         return True, price
     if intent.limit_metric != 'price':
         return _in_episode(episodes, txn.date), price
     if price is None:
         return False, None
-    limit = Decimal(str(tranche.limit_value)) / split_factor_between(splits, intent.decided_on, txn.date)
+    limit = stored / split_factor_between(splits, intent.decided_on, txn.date)
     return price <= limit * (1 + tolerance / 100), price
+
+
+def buy_money(txn: Transaction) -> Decimal:
+    """What a purchase counts for in a plan: quantity × price_per_share_base, to the cent."""
+    return (Decimal(txn.quantity) * Decimal(str(txn.price_per_share_base))).quantize(CENT)
 
 
 def counted_buys(intent: TradeIntent, transactions: list) -> list:
@@ -259,8 +294,12 @@ def counted_buys(intent: TradeIntent, transactions: list) -> list:
 
 
 def pour(intent: BuyIntent, tranches: list, transactions: list, episodes: dict, base: str,
-         tolerance: Decimal) -> Pour:
-    """Pour the counted purchases into the tranches in seq order, judging each part."""
+         tolerance: Decimal, changes: Optional[dict] = None) -> Pour:
+    """Pour the counted purchases into the tranches in seq order, judging each part.
+
+    changes: limit_changes_for(...), so each part is judged by the limit of its trade date.
+    """
+    changes = changes or {}
     active = [t for t in tranches if t.status != SKIPPED]
     filled = {t.id: Decimal(0) for t in tranches}
     within = {t.id: Decimal(0) for t in tranches}
@@ -272,7 +311,7 @@ def pour(intent: BuyIntent, tranches: list, transactions: list, episodes: dict, 
     last_buy = None
     i = 0
     for txn in counted_buys(intent, transactions):
-        left = (Decimal(txn.quantity) * Decimal(str(txn.price_per_share_base))).quantize(CENT)
+        left = buy_money(txn)
         bought += left
         last_buy = txn.date
         while left > 0:
@@ -287,7 +326,8 @@ def pour(intent: BuyIntent, tranches: list, transactions: list, episodes: dict, 
             spill = left - take
             if spill > 0 and i + 1 < len(active) and spill < SMALL_SPILL * Decimal(str(active[i + 1].amount_base)):
                 take = left
-            ok, price = _judge(intent, tranche, txn, splits, episodes.get(tranche.id, []), base, tolerance)
+            ok, price = _judge(intent, tranche, txn, splits, episodes.get(tranche.id, []), base, tolerance,
+                               changes.get(tranche.id))
             filled[tranche.id] += take
             if ok:
                 within[tranche.id] += take
@@ -300,9 +340,9 @@ def pour(intent: BuyIntent, tranches: list, transactions: list, episodes: dict, 
 
 
 def _refresh(intent: BuyIntent, tranches: list, transactions: list, episodes: dict, open_eps: dict, base: str,
-             tolerance: Decimal, now: datetime) -> Pour:
+             tolerance: Decimal, now: datetime, changes: Optional[dict] = None) -> Pour:
     """Recompute the tranches' fill and the intent's filled_pct and status. Returns the pour."""
-    result = pour(intent, tranches, transactions, episodes, base, tolerance)
+    result = pour(intent, tranches, transactions, episodes, base, tolerance, changes)
     all_done = True
     for tranche in tranches:
         if tranche.status == SKIPPED:
@@ -351,16 +391,26 @@ def _refresh(intent: BuyIntent, tranches: list, transactions: list, episodes: di
     return result
 
 
-def _context(user_id: int, intents: list) -> tuple:
+@dataclass
+class Context:
+    """What pouring needs for a set of plans, loaded in one go."""
+    tranches: dict  # intent id -> tranches
+    transactions: dict  # company id -> BUY and SPLIT rows
+    episodes: dict  # tranche id -> all episodes
+    open_eps: dict  # tranche id -> open episode
+    changes: dict  # tranche id -> limit history, newest first
+
+
+def _context(user_id: int, intents: list) -> Context:
     ids = [i.id for i in intents]
-    return (tranches_for(ids), transactions_for(user_id, {i.company_id for i in intents}, ('BUY', 'SPLIT')),
-            buy_zones.episodes_by_tranche(ids), buy_zones.open_episodes(ids))
+    return Context(tranches_for(ids), transactions_for(user_id, {i.company_id for i in intents}, ('BUY', 'SPLIT')),
+                   buy_zones.episodes_by_tranche(ids), buy_zones.open_episodes(ids), limit_changes_for(ids))
 
 
 def refresh_one(intent: BuyIntent, now: datetime) -> None:
-    tranches, transactions, episodes, open_eps = _context(intent.user_id, [intent])
-    _refresh(intent, tranches.get(intent.id, []), transactions.get(intent.company_id, []), episodes, open_eps,
-             _base_currency(intent.user_id), tolerance_pct(intent.user_id), now)
+    ctx = _context(intent.user_id, [intent])
+    _refresh(intent, ctx.tranches.get(intent.id, []), ctx.transactions.get(intent.company_id, []), ctx.episodes,
+             ctx.open_eps, _base_currency(intent.user_id), tolerance_pct(intent.user_id), now, ctx.changes)
     db.session.flush()
 
 
@@ -376,14 +426,15 @@ def resolve(user_id: int, now: datetime) -> bool:
     bought_on = {}  # tranche id -> the dates of the purchases poured into it
     plan_bought_on = {}  # intent id -> the dates of all the plan's counted purchases
     if intents:
-        tranches, transactions, episodes, open_eps = _context(user_id, intents)
+        ctx = _context(user_id, intents)
+        transactions = ctx.transactions
         base, tolerance = _base_currency(user_id), tolerance_pct(user_id)
         for intent in sorted(intents, key=lambda i: (i.status == FILLED, i.id)):
-            rows = tranches.get(intent.id, [])
+            rows = ctx.tranches.get(intent.id, [])
             before = (intent.status, intent.filled_pct, intent.closed_at,
                       [(t.status, t.filled_base, t.within_plan_base) for t in rows])
-            result = _refresh(intent, rows, transactions.get(intent.company_id, []), episodes, open_eps, base,
-                              tolerance, now)
+            result = _refresh(intent, rows, transactions.get(intent.company_id, []), ctx.episodes, ctx.open_eps,
+                              base, tolerance, now, ctx.changes)
             for tranche_id, parts in result.parts.items():
                 bought_on[tranche_id] = [part.txn.date for part in parts]
             plan_bought_on[intent.id] = [t.date for t in counted_buys(intent, transactions.get(intent.company_id, []))]
@@ -671,15 +722,23 @@ def answer_overshoot(user_id: int, intent_id: int, raise_target: bool, now: date
     return intent
 
 
-def overshoot(intent: BuyIntent) -> Optional[tuple]:
-    """(extra, bought) when bought beyond the target by more than OVERSHOOT and not yet answered."""
+def overshoot(intent: BuyIntent, transactions: Optional[list] = None) -> Optional[tuple]:
+    """(extra, bought) when bought beyond the target by more than OVERSHOOT and not yet answered.
+
+    bought is summed from the purchases, to the cent, as pour() sums it: filled_pct is rounded, and
+    Raise adds exactly `extra` as a tranche, which must fill. transactions: the company's BUY rows
+    (loaded when not given).
+    """
     target = Decimal(str(intent.target_amount_base or 0))
-    bought = (target * Decimal(str(intent.filled_pct or 0)) / 100).quantize(CENT)
+    if target <= 0 or float(intent.filled_pct or 0) <= float(100 * (1 + OVERSHOOT)) - 0.01:
+        return None  # clearly within OVERSHOOT: no need to load the purchases
+    if transactions is None:
+        transactions = transactions_for(intent.user_id, [intent.company_id], ('BUY',)).get(intent.company_id, [])
+    buys = counted_buys(intent, transactions)
+    bought = sum((buy_money(t) for t in buys), Decimal(0))
     extra = bought - target
-    if target <= 0 or extra <= target * OVERSHOOT:
+    if extra <= target * OVERSHOOT:
         return None
-    buys = counted_buys(intent, transactions_for(intent.user_id, [intent.company_id], ('BUY',))
-                        .get(intent.company_id, []))
     last_buy = buys[-1].date if buys else None
     kept = (IntentTrancheChange.query.filter_by(intent_id=intent.id, field='kept')
             .order_by(IntentTrancheChange.changed_at.desc()).first())
@@ -824,9 +883,9 @@ def _tranche_row(intent: BuyIntent, tranche: IntentTranche, parts: list, limit_n
 
 def build_view(intent: BuyIntent, tranches: list, transactions: list, episodes: dict, open_eps: dict,
                position: Optional[PortfolioPosition], project, today: date, near: Decimal,
-               tolerance: Decimal) -> BuildingUp:
+               tolerance: Decimal, changes: Optional[dict] = None) -> BuildingUp:
     base, cur, metric = intent.amount_currency, intent.price_currency, intent.limit_metric
-    result = pour(intent, tranches, transactions, episodes, base, tolerance)
+    result = pour(intent, tranches, transactions, episodes, base, tolerance, changes)
     splits = [t for t in transactions if t.type == 'SPLIT']
     now_value = _now_value(intent, position)
     target = Decimal(str(intent.target_amount_base))
@@ -849,7 +908,7 @@ def build_view(intent: BuyIntent, tranches: list, transactions: list, episodes: 
     if now_value is not None:
         markers.insert(0, Marker(f'now {watchlist_targets.format_watch_value(metric, now_value, cur)}', now_value, 'now'))
     days = (today - intent.decided_on).days
-    extra = overshoot(intent)
+    extra = overshoot(intent, transactions)
     count = len(active)
     return BuildingUp(
         intent_id=intent.id, company_id=intent.company_id, status=intent.status,
@@ -875,7 +934,7 @@ def views_for(user_id: int, company_ids, today: date) -> dict:
     if not intents:
         return {}
     rows = list(intents.values())
-    tranches, transactions, episodes, open_eps = _context(user_id, rows)
+    ctx = _context(user_id, rows)
     positions = {p.company_id: p for p in PortfolioPosition.query.filter(
         PortfolioPosition.user_id == user_id, PortfolioPosition.company_id.in_(list(intents)))}
     project_ids = [i.research_project_id for i in rows if i.research_project_id]
@@ -883,9 +942,9 @@ def views_for(user_id: int, company_ids, today: date) -> dict:
         if project_ids else {}
     near, tolerance = Decimal(str(watchlist_targets.near_target_pct(user_id))), tolerance_pct(user_id)
     return {
-        company_id: build_view(intent, tranches.get(intent.id, []), transactions.get(company_id, []), episodes,
-                               open_eps, positions.get(company_id), projects.get(intent.research_project_id),
-                               today, near, tolerance)
+        company_id: build_view(intent, ctx.tranches.get(intent.id, []), ctx.transactions.get(company_id, []),
+                               ctx.episodes, ctx.open_eps, positions.get(company_id),
+                               projects.get(intent.research_project_id), today, near, tolerance, ctx.changes)
         for company_id, intent in intents.items()
     }
 
@@ -931,7 +990,8 @@ def transaction_notes(user_id: int, today: date) -> dict:
     if not intents:
         return {}
     rows = list(intents.values())
-    tranches, transactions, episodes, open_eps = _context(user_id, rows)
+    ctx = _context(user_id, rows)
+    tranches, transactions, episodes, open_eps = ctx.tranches, ctx.transactions, ctx.episodes, ctx.open_eps
     companies = {c.id: c for c in Company.query.filter(Company.id.in_(list(intents)))}
     base, tolerance = _base_currency(user_id), tolerance_pct(user_id)
     notes = {}
@@ -940,7 +1000,7 @@ def transaction_notes(user_id: int, today: date) -> dict:
         ticker = company.ticker_symbol if company else ''
         txns = transactions.get(company_id, [])
         splits = [t for t in txns if t.type == 'SPLIT']
-        result = pour(intent, tranches.get(intent.id, []), txns, episodes, base, tolerance)
+        result = pour(intent, tranches.get(intent.id, []), txns, episodes, base, tolerance, ctx.changes)
         plan_rows = []
         for tranche in tranches.get(intent.id, []):
             if tranche.status == SKIPPED:
@@ -1177,11 +1237,16 @@ def on_research_decision(project, previous_decision: Optional[str], data: dict, 
     """Keep the company's buy plan in step with a research decision.
 
     invest with a sizing step: a plan (replacing a waiting plan from this project). watchlist with a
-    target and an amount: one tranche of that amount at the target. A pass closes any buy plan for the
-    company; watchlist with the amount field left empty closes the plan this project made. A save
-    whose form has no amount field (the summary page's Watchlist) leaves the plan as it is. A plan
-    from elsewhere (Decide to add, another project) is never replaced: Edit plan changes it.
-    can_create: False for users without buy plans (portfolio_intelligence); only closing happens.
+    target and an amount: one tranche of that amount at the target. Only the plan this project made
+    is ever closed, and a part-bought one only by a pass:
+    - pass closes it;
+    - watchlist with the amount field left empty, or moved to the watchlist from another decision
+      by a form without an amount field (the summary page), closes it while nothing is bought. Once
+      part bought it stays live with its own limits: Stop here or Cancel plan ends it;
+    - re-saving watchlist without an amount field leaves it as it is, following the target.
+    A plan from elsewhere (Decide to add, another project) is never replaced or closed by research:
+    Edit plan changes it. can_create: False for users without buy plans (portfolio_intelligence);
+    only closing happens.
     """
     if not project.company_id:
         return None
@@ -1192,8 +1257,13 @@ def on_research_decision(project, previous_decision: Optional[str], data: dict, 
     live_buy = live if live is not None and live.side == BUY else None
     from_here = live_buy is not None and live_buy.research_project_id == project.id
     decision = project.decision
+
+    def close_if_waiting(note: str) -> None:
+        if from_here and not live_buy.filled_pct:
+            close_for_research(live_buy, CANCELLED, note, now)
+
     if decision == 'pass':
-        if live_buy is not None:
+        if from_here:
             close_for_research(live_buy, CANCELLED, project.decision_notes or 'Research decided pass', now)
         return None
     if decision == 'invest':
@@ -1212,14 +1282,13 @@ def on_research_decision(project, previous_decision: Optional[str], data: dict, 
             # No amount field in this form: the plan stays, following the target if it moved
             if previous_decision == 'watchlist':
                 on_watch_target_changed(project, now)
-            elif from_here:
-                close_for_research(live_buy, CANCELLED, 'Research moved to the watchlist without a buy amount', now)
+            else:
+                close_if_waiting('Research moved to the watchlist without a buy amount')
             return live_buy if from_here and live_buy.status in LIVE_STATUSES else None
         amount = parse_money(data.get('watch_amount'), 'amount to buy', places=2)
         if amount is None or project.watch_target_value is None or not project.watch_target_metric:
-            if from_here:
-                close_for_research(live_buy, CANCELLED, 'Research moved to the watchlist without a buy amount', now)
-            return None
+            close_if_waiting('Research moved to the watchlist without a buy amount')
+            return None  # no plan saved by this form (the route says 'Buy plan saved' otherwise)
         if live is not None and live.side == SELL:
             raise IntentError(SELL_PENDING_MESSAGE)
         if live_buy is not None and not from_here:

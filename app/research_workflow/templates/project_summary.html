@@ -234,7 +234,12 @@
             <a href="{{ url_for('portfolio.checkpoint_reminders') }}">Change it on the Checkpoints page</a>
             or <a href="{{ url_for('companies.company_detail', company_id=project.company_id) }}">the company page</a>.
         </div>
-        <p class="bp-pass-note" data-bp-pass-note{% if project.decision != 'pass' %} hidden{% endif %}>Passing closes the buy plan for {{ buy_plan.sizing.ticker }}. Your notes become its close note.</p>
+        {% if buy_plan.pass_closes %}
+        <p class="bp-pass-note" data-bp-pass-note{% if project.decision != 'pass' %} hidden{% endif %}>Passing closes this research's buy plan for {{ buy_plan.sizing.ticker }}. Your notes become its close note.</p>
+        {% endif %}
+        {% if buy_plan.watchlist_closes %}
+        <p class="bp-pass-note" data-bp-watchlist-note hidden>Moving to the watchlist closes this research's buy plan for {{ buy_plan.sizing.ticker }}: nothing of it is bought yet. Set a target with an amount on the watchlist to plan again.</p>
+        {% endif %}
         {% elif buy_plan.closed_note %}
         <p class="bp-muted" data-bp-closed>{{ buy_plan.closed_note }}</p>
         {% else %}
@@ -340,10 +345,13 @@ const SummaryPage = {
         this.currentDecision = decision;
         const investOnly = document.querySelector('[data-bp-invest-only]');
         const passNote = document.querySelector('[data-bp-pass-note]');
+        const watchlistNote = document.querySelector('[data-bp-watchlist-note]');
         if (investOnly) investOnly.hidden = decision !== 'invest';
         if (passNote) passNote.hidden = decision !== 'pass';
+        if (watchlistNote) watchlistNote.hidden = decision !== 'watchlist';
         const panel = document.getElementById('summaryExpandedPanel');
-        if ((investOnly && decision === 'invest') || (passNote && decision === 'pass')) {
+        if ((investOnly && decision === 'invest') || (passNote && decision === 'pass')
+                || (watchlistNote && decision === 'watchlist')) {
             if (!panel.classList.contains('show')) this.toggleExpand();
         }
     },

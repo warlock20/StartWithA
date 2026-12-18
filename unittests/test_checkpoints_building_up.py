@@ -186,6 +186,22 @@ def test_summary_page_shows_the_sizing_step(pro):
     assert 'id="summaryBuyPlan"' in html and 'saving creates your buy plan' in html
 
 
+def test_summary_page_warns_only_about_closing_its_own_plan(pro):
+    client, uid, cid = pro
+    project = _make_project(uid, cid)
+    project.decision = 'invest'
+    plan = buy.on_research_decision(project, None, {'target': '6000'}, NOW)
+    db.session.commit()
+    html = client.get(f'/research/workflow/projects/{project.id}/summary').get_data(as_text=True)
+    assert '<p class="bp-pass-note" data-bp-pass-note' in html and 'data-bp-watchlist-note hidden>' in html
+    buy.cancel(uid, plan.id, 'Changed my mind', NOW)
+    buy.create(uid, cid, {'target': '6000', 'reason_kind': 'rebalance'}, NOW)  # Decide to add
+    db.session.commit()
+    html = client.get(f'/research/workflow/projects/{project.id}/summary').get_data(as_text=True)
+    assert 'Buy plan:' in html
+    assert '<p class="bp-pass-note" data-bp-pass-note' not in html and 'data-bp-watchlist-note hidden>' not in html
+
+
 def _watch_project(uid, cid):
     project = _make_project(uid, cid)
     project.decision = 'watchlist'

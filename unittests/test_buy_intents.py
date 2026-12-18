@@ -167,6 +167,25 @@ def test_deciding_to_sell_replaces_a_buy_plan(investor):
     assert BuyZoneEpisode.query.one().close_reason == 'intent_closed'
 
 
+def test_a_filled_trim_does_not_reopen_over_a_live_buy_plan(investor):
+    """Deleting the sale that filled a trim must not re-open it while a buy plan is live."""
+    user, company = investor
+    _txn(user.id, company.id, 'BUY', DECIDED, 100, 10)
+    _update(user.id, company.id, 10)
+    trim = sell_intents.create(user.id, company.id, {'full_exit': False, 'target_pct': '30',
+                                                     'reason_kind': 'valuation'}, NOW)
+    sale = _txn(user.id, company.id, 'SELL', TODAY, 30, 10)
+    _update(user.id, company.id, 10)
+    core.resolve(user.id, NOW)
+    assert trim.status == 'filled'
+    plan = buy.create(user.id, company.id, _plan(), NOW)
+    db.session.delete(sale)
+    db.session.flush()
+    _update(user.id, company.id, 10)
+    core.resolve(user.id, NOW)  # flushed: the one-live-intent index would refuse a re-opened trim
+    assert trim.status == 'filled' and plan.status == 'open'
+
+
 def test_shares_at_decision_leave_out_the_decision_days_purchases(investor):
     user, company = investor
     _txn(user.id, company.id, 'BUY', DECIDED - timedelta(days=30), 100, 10)
@@ -317,6 +336,38 @@ def test_overshoot_raise_adds_a_filled_tranche(investor):
 
 
 # Edits
+
+def test_overshoot_raise_fills_exactly_when_the_percentage_rounds_up(investor):
+    """€2,654.99 on a €2,500 plan is 106.1996%, kept as 106.2: the extra still is €154.99, to the cent."""
+    user, company = investor
+    intent = buy.create(user.id, company.id, _plan('2500', [{'amount': '2500'}], decided_on=DECIDED.isoformat()),
+                        NOW)
+    _txn(user.id, company.id, 'BUY', DECIDED, 1, '2654.99')
+    _resolve(user.id)
+    assert intent.filled_pct == 106.2
+    assert buy.overshoot(intent) == (Decimal('154.99'), Decimal('2654.99'))
+    buy.answer_overshoot(user.id, intent.id, True, NOW)
+    assert intent.status == 'filled' and intent.target_amount_base == Decimal('2654.99')
+    assert [r.status for r in _rows(intent)] == ['filled', 'filled']
+
+
+def test_a_limit_edit_does_not_rejudge_earlier_purchases(investor):
+    user, company = investor
+    intent = buy.create(user.id, company.id, _plan('10000', [{'amount': '10000', 'limit': '10'}],
+                                                   decided_on=DECIDED.isoformat()), NOW)
+    _txn(user.id, company.id, 'BUY', DECIDED + timedelta(days=1), 400, '9.90')  # within the €10 limit
+    _resolve(user.id)
+    tranche = _rows(intent)[0]
+    assert tranche.within_plan_base == Decimal('3960.00')
+    change_day = datetime(TODAY.year, TODAY.month, TODAY.day) - timedelta(days=5)
+    buy.edit_plan(user.id, intent.id, {'tranches': [{'id': tranche.id, 'amount': '10000', 'limit': '9'}]},
+                  change_day)
+    assert tranche.limit_value == Decimal('9.0000')
+    assert tranche.within_plan_base == Decimal('3960.00')  # judged by the €10 of its day
+    _txn(user.id, company.id, 'BUY', TODAY, 100, '9.50')  # after the edit: above the €9 limit
+    _resolve(user.id)
+    assert tranche.within_plan_base == Decimal('3960.00') and tranche.filled_base == Decimal('4910.00')
+
 
 def test_edit_plan_changes_open_tranches_with_history(investor):
     user, company = investor
@@ -469,13 +520,25 @@ def test_research_watchlist_with_an_amount_waits_at_the_target(investor):
     assert intent.status == 'cancelled'
 
 
-def test_research_pass_closes_any_plan(investor):
+def test_research_pass_closes_this_projects_plan(investor):
     user, company = investor
-    intent = buy.create(user.id, company.id, _plan(), NOW)
     project = _make_project(user.id, company.id)
+    project.decision = 'invest'
+    intent = buy.on_research_decision(project, None, _plan(), NOW)
     project.decision, project.decision_notes = 'pass', 'Too much debt'
     buy.on_research_decision(project, 'invest', {}, NOW)
     assert intent.status == 'cancelled' and intent.close_note == 'Too much debt'
+
+
+def test_research_pass_leaves_a_plan_made_elsewhere(investor):
+    """A Decide to add plan is the user's own decision: a research pass or failed screening does not end it."""
+    user, company = investor
+    manual = buy.create(user.id, company.id, _plan(), NOW)
+    project = _make_project(user.id, company.id)
+    project.decision = 'pass'
+    buy.on_research_decision(project, None, {}, NOW)
+    _apply_screening_kill(project, 'Debt covenant breach')
+    assert manual.status == 'open'
 
 
 def test_core_resolve_runs_both_sides(investor):
@@ -513,6 +576,22 @@ def test_moving_to_watchlist_from_invest_without_an_amount_closes_this_projects_
     project.decision = 'watchlist'
     buy.on_research_decision(project, 'invest', {}, NOW)
     assert intent.status == 'cancelled'
+
+
+def test_moving_to_watchlist_keeps_a_part_bought_plan(investor):
+    """Stop here or Cancel plan ends a plan with purchases; a decision change on the summary page does not."""
+    user, company = investor
+    project = _make_project(user.id, company.id)
+    project.decision = 'invest'
+    intent = buy.on_research_decision(project, None, _plan(), NOW)
+    _txn(user.id, company.id, 'BUY', TODAY, 500, 10)
+    _resolve(user.id)
+    assert intent.status == 'partial'
+    project.decision = 'watchlist'
+    buy.on_research_decision(project, 'invest', {}, NOW)  # the summary page: no amount field
+    assert intent.status == 'partial'
+    assert buy.on_research_decision(project, 'watchlist', {'watch_amount': ''}, NOW) is None
+    assert intent.status == 'partial'
 
 
 def test_market_cap_limits_above_ten_billion(investor):

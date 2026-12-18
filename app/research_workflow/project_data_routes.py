@@ -123,8 +123,12 @@ def project_summary(project_id):
         today = now_utc().date()
         live = buy_intents.live_for(current_user.id, [project.company_id]).get(project.company_id)
         own = buy_intents.last_for_project(current_user.id, project.id)
+        from_here = live is not None and live.research_project_id == project.id
         buy_plan = {
             'live_summary': buy_intents.company_summary(current_user.id, project.company_id) if live else None,
+            # Only this research's plan closes on a pass, and on a move to the watchlist while nothing is bought
+            'pass_closes': from_here,
+            'watchlist_closes': from_here and not live.filled_pct and project.decision != 'watchlist',
             # This research's plan has ended: saving the decision again must not start another
             'closed_note': buy_intents.closed_note(own) if live is None and own is not None else None,
             'sizing': buy_intents.sizing_context(
