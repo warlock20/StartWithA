@@ -27,7 +27,8 @@ from sqlalchemy.orm import joinedload
 from app import db
 from app.models import DestinationCheckpoint, ThesisEvolution, User
 from app.models.portfolio import PortfolioPosition, Transaction
-from app.services import findings, sell_intents
+from app.services import findings
+from app.services.intents import sell as sell_intents
 from app.services.portfolio_alerts import PortfolioAlertsService, held_text, source_text
 from app.services.position_coverage import exit_plan_stale_days, rule_freshness
 from app.models.sell_intent import REVIEW_DAYS

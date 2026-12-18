@@ -25,7 +25,7 @@ from flask import url_for
 from app.constants import DEFAULT_CHECKPOINT_LOOKBACK_DAYS, MIN_TRADES_FOR_INSIGHTS
 from app.models import Company, JournalEntry, ResearchOutcome
 from app.services import findings
-from app.services import sell_intents
+from app.services.intents import sell as sell_intents
 from app.services.checkpoint_analysis_service import CheckpointAnalysisService
 from app.services.exit_watch import episodes as exit_episodes
 from app.services.exit_watch import view as exit_view

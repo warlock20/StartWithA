@@ -27,10 +27,10 @@ from app import db
 from app.models import JournalEntry, SellIntent, TradeIntent
 from app.models.portfolio import (CorporateAction, PortfolioPosition, Transaction,
                                   update_portfolio_position_for_company)
-from app.services import sell_intents
+from app.services.intents import sell as sell_intents
 from app.services.corporate_action_service import CorporateActionInput, CorporateActionService
 from app.services.currency_service import CurrencyService
-from app.services.sell_intents import SellIntentError
+from app.services.intents.sell import SellIntentError
 from app.utils.time_utils import now_utc
 from conftest import _make_company, _make_user
 
@@ -152,7 +152,7 @@ def test_unique_index_refuses_a_second_live_intent(held):
     first = sell_intents.create(user.id, company.id, _data(), NOW)
     twin = SellIntent(**{c.name: getattr(first, c.name) for c in SellIntent.__table__.columns if c.name != 'id'})
     with pytest.raises(SellIntentError, match='already pending'):
-        sell_intents._save(twin)
+        sell_intents.save(twin)
 
 
 def test_sell_intent_is_the_sell_side_of_trade_intent(held):

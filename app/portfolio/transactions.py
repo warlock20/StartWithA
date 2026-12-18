@@ -37,7 +37,7 @@ from app.services.transaction_service import (
 from app.services.cash_service import CashService
 from app.services.decision_journals import current_opening_decision, inherited_thesis
 from app.services.findings import MUST_EXIT
-from app.services import sell_intents
+from app.services.intents import sell as sell_intents
 from app.services.corporate_action_display import row_fields as corporate_row_fields
 from app.services.outcome_tracking import bump_insights_version, safe_sync_outcomes
 from app.utils.blocknote_utils import blocknote_preview

@@ -25,7 +25,7 @@ import pytest
 from app import db
 from app.models import AIInsight, DestinationCheckpoint, JournalEntry, SellIntent, User
 from app.models.portfolio import PortfolioPosition, Transaction, update_portfolio_position_for_company
-from app.services import sell_intents
+from app.services.intents import sell as sell_intents
 from app.services.currency_service import CurrencyService
 from app.services.exit_watch import CONTEXT_TYPE
 from app.services.exit_watch import episodes

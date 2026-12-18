@@ -58,7 +58,8 @@ from app.services.duplicate_detection import DuplicateDetectionService
 from app.services.sector_service import SectorService
 from app.services.export_service import export_company_journey, safe_name
 from app.services.exit_watch import episodes as exit_episodes, view as exit_view
-from app.services import sell_intents
+from app.services.intents import core as intents_core
+from app.services.intents import sell as sell_intents
 from app.services.findings import FINDING_TYPES, GREEN_FLAG, MUST_EXIT, RED_FLAG, finding_entries
 from app.companies import companies_bp
 from app.celery_tasks import fetch_financial_data_task, fetch_sec_filings_task
@@ -681,7 +682,7 @@ def company_detail(company_id):
     # recorded since fills its decision here too. First, because a commit later in the view would
     # expire what it loaded.
     now = now_utc()
-    changed = sell_intents.resolve(current_user.id, now)
+    changed = intents_core.resolve(current_user.id, now)
     if exit_episodes.resolve(current_user.id, now) or changed:
         db.session.commit()
 

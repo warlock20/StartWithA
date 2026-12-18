@@ -37,7 +37,7 @@ from app.services.decision_journals import (
 )
 from app.services.expected_return import ExpectedReturn, ExpectedReturnError, expected_return_from_form
 from app.services.outcome_tracking import safe_sync_outcomes
-from app.services import sell_intents
+from app.services.intents import sell as sell_intents
 from app.services.findings import MUST_EXIT, add_finding, has_exit_plan
 from app.services.intelligence_engine import IntelligenceEngine
 from app.models.journal import NON_RESEARCH_SOURCES
