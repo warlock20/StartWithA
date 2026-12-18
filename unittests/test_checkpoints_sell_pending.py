@@ -280,6 +280,9 @@ def test_must_exit_card_offers_decide_to_sell_then_shows_sell_pending(pro):
     assert f'data-company-id="{cid}"' in card
     assert f'value="{(TODAY + timedelta(days=14)).isoformat()}"' in card  # review date default
     assert 'Limit price (EUR), optional' in card
+    # What the page script needs to mark every alerting rule of the company once a decision is saved
+    assert f'data-rule-id="{rule.id}" data-company-id="{cid}"' in card
+    assert 'data-response="pending"' in card
     assert 'What is stopping the sale' not in card
 
     response = _decide(client, cid, reason_kind='exit_rule', rule_id=rule.id, full_exit=False, target_pct=40)

@@ -61,7 +61,8 @@
                 </div>
                 {% if xs %}
                 {% set ep = xs.episode %}
-                <div class="finding-exit-status" data-rule-id="{{ entry.id }}">
+                <div class="finding-exit-status" data-rule-id="{{ entry.id }}" data-company-id="{{ entry.company_id }}"
+                     data-response="{{ ep.response if ep else '' }}">
                     <div class="finding-exit-head">
                         <span class="finding-exit-badge is-{{ 'expired' if xs.expired else xs.status }}">
                             {%- if xs.expired %}{% if xs.checked_display %}Not checked since {{ xs.checked_display }}{% else %}Not checked yet{% endif %}{% else %}{{ xs.status_label }}{% endif -%}

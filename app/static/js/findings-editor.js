@@ -379,34 +379,56 @@
                 .then(function (r) { return readJson(r, 'Could not save'); })
                 .then(function (data) {
                     if (!data.success) throw new Error(data.error || data.message || 'Could not save');
-                    showSellPending(status, form, sellLabel(form) + ' decided today');
+                    showSellPending(form, sellLabel(form) + ' decided today');
+                    var record = status.querySelector('.finding-exit-selling + .finding-exit-actions a');
+                    if (record) record.focus();
                     notify('Decision saved. Record the sale when it happens.', 'success');
                 })
                 .catch(function (err) { notify(err.message, 'error'); })
                 .finally(function () { button.disabled = false; });
         }
 
-        function showSellPending(status, form, summary) {
+        // A decision covers the whole company, so every alerting Must Exit rule of it changes, as the
+        // page shows after a reload: "Sell pending" with Record a sale and no second Decide to sell
+        // (the server would refuse it). A held rule asked again keeps Still holding; the others
+        // become selling and stop alerting, so they lose their buttons.
+        function showSellPending(form, summary) {
+            var selector = '.finding-exit-status[data-company-id="' + form.dataset.companyId + '"]';
+            grid.querySelectorAll(selector).forEach(function (status) {
+                markSelling(status, form, summary);
+            });
+        }
+
+        function markSelling(status, form, summary) {
+            var alertActions = status.querySelector('.finding-exit-alert-actions');
+            if (!alertActions || status.querySelector('.finding-exit-selling')) return;
             var line = document.createElement('p');
             line.className = 'finding-exit-held finding-exit-selling';
             var label = document.createElement('strong');
             label.textContent = 'Sell pending:';
             line.appendChild(label);
             line.appendChild(document.createTextNode(' ' + summary));
-            var actions = document.createElement('div');
-            actions.className = 'finding-exit-actions';
+            var links = document.createElement('div');
+            links.className = 'finding-exit-actions';
             [[form.dataset.recordUrl, 'Record a sale'], [form.dataset.manageUrl, 'Change or cancel']].forEach(function (link) {
                 var a = document.createElement('a');
                 a.className = 'action-btn';
                 a.href = link[0];
                 a.textContent = link[1];
-                actions.appendChild(a);
+                links.appendChild(a);
             });
-            status.querySelectorAll('.finding-exit-actions, .finding-exit-hold-form, .finding-exit-held').forEach(function (el) {
-                el.remove();
-            });
-            form.replaceWith(line);
-            line.after(actions);
+            status.insertBefore(line, alertActions);
+            status.insertBefore(links, alertActions);
+            var sellForm = status.querySelector('.finding-exit-sell-form');
+            if (sellForm) sellForm.remove();
+            if (status.dataset.response === 'held') {
+                var open = alertActions.querySelector('.finding-exit-sell-open, .finding-exit-sell');
+                if (open) open.remove();
+            } else {
+                alertActions.remove();
+                var holdForm = status.querySelector('.finding-exit-hold-form');
+                if (holdForm) holdForm.remove();
+            }
         }
 
         // Hold anyway / Still holding: save, then replace the buttons with the "Held through" line
