@@ -677,8 +677,12 @@ def _format_intrinsic_value_label(company):
 def company_detail(company_id):
     """Unified company page — merges dashboard + journey into one."""
     company = owned_or_404(Company, company_id)
-    # Exit-rule episodes first: a commit later in the view would expire what it loaded.
-    if exit_episodes.resolve(current_user.id, now_utc()):
+    # Sell decisions, then exit-rule episodes (they read the decisions), as on Checkpoints: a sale
+    # recorded since fills its decision here too. First, because a commit later in the view would
+    # expire what it loaded.
+    now = now_utc()
+    changed = sell_intents.resolve(current_user.id, now)
+    if exit_episodes.resolve(current_user.id, now) or changed:
         db.session.commit()
 
     # Journey data (timeline, thesis, position, stats, research)
@@ -728,7 +732,7 @@ def company_detail(company_id):
         exit_watch=_exit_watch_states(journey_data['findings']),
         # The live decision to sell, shown on its Must Exit rules: 'Full exit decided 18 Dec 2026 · 0% sold'
         sell_pending_summary=sell_intents.company_summary(current_user.id, company_id),
-        sell_review_default=sell_intents.default_review_on(now_utc().date()).isoformat(),
+        sell_review_default=sell_intents.default_review_on(now.date()).isoformat(),
         # Dashboard data
         intrinsic_display_value=intrinsic_display_value,
         intrinsic_unit=intrinsic_unit,

@@ -317,3 +317,40 @@ def test_company_summary_counts_sales_since_the_decision(pro):
     db.session.commit()
     day = sell_intents.format_day(TODAY)
     assert sell_intents.company_summary(uid, cid) == f'Full exit decided {day} · 40% sold'
+
+
+def test_company_page_brings_a_filled_decision_up_to_date(pro):
+    """A sale recorded since the decision fills it on the company page, not only on Checkpoints."""
+    client, uid, cid = pro
+    rule = _triggered_rule(uid, cid)
+    intent_id = _decide(client, cid, reason_kind='exit_rule', rule_id=rule.id).get_json()['data']['intent_id']
+    db.session.add(Transaction(
+        user_id=uid, company_id=cid, type='SELL', date=TODAY, quantity=1500, currency='EUR',
+        price_per_share=Decimal('11.5'), price_per_share_base=Decimal('11.5'), exchange_rate=Decimal('1'),
+        fees=Decimal('0'), fees_base=Decimal('0')))
+    db.session.flush()
+    update_portfolio_position_for_company(cid, uid)
+    db.session.commit()
+    card = _exit_card(client, cid, rule.id)
+    assert 'Sell pending' not in card
+    db.session.expire_all()
+    assert db.session.get(SellIntent, intent_id).status == 'filled'
+
+
+def test_a_rule_asked_again_while_a_decision_is_live_offers_no_second_decision(pro):
+    client, uid, cid = pro
+    rule = _triggered_rule(uid, cid)
+    episode = episodes.hold(uid, rule.id, 'Debt is long-dated', NOW)
+    db.session.commit()
+    assert _decide(client, cid).status_code == 200  # decided for another reason: the rule stays held
+    episode = db.session.get(type(episode), episode.id)
+    episode.realerted_at, episode.realert_reason = NOW, 'reask'
+    db.session.commit()
+    card = _exit_card(client, cid, rule.id)
+    assert 'Still holding</button>' in card  # it alerts
+    assert 'Decide to sell' not in card
+    assert 'finding-exit-sell"' not in card
+    assert 'finding-exit-sell-form' not in card
+    day = sell_intents.format_day(TODAY)
+    assert f'<strong>Sell pending:</strong> Full exit decided {day} · 0% sold' in card
+    assert 'Record a sale' in card

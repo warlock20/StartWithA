@@ -236,3 +236,22 @@ def test_editing_a_note_keeps_the_recorded_rate(chf_holder, fx):
     assert buy.notes == 'Note'
     assert buy.exchange_rate == Decimal('1.05')  # not today's 1.10
     assert fx['calls'] == []
+
+
+class _NanHistory:
+    def get_historical_price(self, ticker, on):
+        return float('nan')
+
+
+def test_a_nan_closing_rate_is_never_cached_or_used(app_context, monkeypatch):
+    monkeypatch.setattr(CurrencyService, '_provider', staticmethod(lambda: _NanHistory()))
+    with pytest.raises(ExchangeRateUnavailable):
+        CurrencyService.get_exchange_rate('CHF', 'EUR', PAST, strict=True)
+    assert ExchangeRate.query.count() == 0
+
+
+def test_a_nan_current_rate_is_never_cached_or_used(app_context, fx):
+    fx['today'] = Decimal('NaN')
+    with pytest.raises(ExchangeRateUnavailable):
+        CurrencyService.get_exchange_rate('CHF', 'EUR', strict=True)
+    assert ExchangeRate.query.count() == 0

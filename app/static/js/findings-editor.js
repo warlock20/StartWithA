@@ -432,10 +432,11 @@
                     held.className = 'finding-exit-held';
                     held.textContent = 'Held through trigger since ' + data.held_display +
                         (episode.hold_reason ? ': ' + episode.hold_reason : '');
-                    var old = status.querySelector('.finding-exit-held');
+                    var old = status.querySelector('.finding-exit-held:not(.finding-exit-selling)');
                     if (old) old.remove();
-                    status.insertBefore(held, status.querySelector('.finding-exit-actions'));
-                    status.querySelector('.finding-exit-actions').remove();
+                    var alertActions = status.querySelector('.finding-exit-alert-actions');
+                    status.insertBefore(held, alertActions);
+                    alertActions.remove();
                     var sellForm = status.querySelector('.finding-exit-sell-form');
                     if (sellForm) sellForm.remove();
                     form.remove();

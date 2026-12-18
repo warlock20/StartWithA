@@ -282,6 +282,7 @@ class CurrencyService:
                 rate = cls.fetch_exchange_rate_from_api(from_currency, to_currency)
             else:
                 rate = cls.fetch_historical_exchange_rate(from_currency, to_currency, rate_date)
+            rate = cls._usable_rate(rate)
             cls.cache_exchange_rate(from_currency, to_currency, rate, rate_date)
             return rate
         except Exception as e:
@@ -308,9 +309,18 @@ class CurrencyService:
         """The closing rate of a past day (the nearest trading day within 3 days), or raises."""
         fx_ticker = f"{from_currency.upper()}{to_currency.upper()}=X"
         close = cls._provider().get_historical_price(fx_ticker, rate_date)
-        if close is None or close <= 0:
+        if close is None:
             raise ValueError(f"No exchange rate data for {fx_ticker} around {rate_date}")
-        return Decimal(str(close))
+        return cls._usable_rate(close)
+
+    @staticmethod
+    def _usable_rate(rate) -> Decimal:
+        """The rate as a Decimal, or ValueError when it is not a finite number above 0 (price history
+        can hold NaN for a day). Never cache or use anything else."""
+        value = rate if isinstance(rate, Decimal) else Decimal(str(rate))
+        if not value.is_finite() or value <= 0:
+            raise ValueError(f"Unusable exchange rate {rate!r}")
+        return value
 
     @staticmethod
     def _provider():
