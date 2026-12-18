@@ -19,4 +19,4 @@
 Importing the package registers both sides with the core, so intents.core.resolve() covers them.
 """
 
-from app.services.intents import core, sell  # noqa: F401  (registers the sell side)
+from app.services.intents import buy, buy_zones, core, sell  # noqa: F401  (registers both sides)

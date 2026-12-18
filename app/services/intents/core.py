@@ -33,7 +33,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app import db
 from app.models import JournalEntry, TradeIntent, Transaction
-from app.models.trade_intent import LIVE_STATUSES
+from app.models.trade_intent import LIVE_STATUSES, SUPERSEDED
 from app.services.currency_service import CurrencyService
 from app.services.findings import project_id_for
 from app.utils.time_utils import add_days, date, datetime, naive_utc, parse_date_to_date_object
@@ -61,6 +61,10 @@ class IntentSide(ABC):
     @abstractmethod
     def company_summary(self, user_id: int, company_id: int) -> Optional[str]:
         """One line for the company page, or None with no live intent of this side."""
+
+    def replaced(self, intent: TradeIntent, now: datetime, note: str) -> None:
+        """A decision on the other side replaces this live intent."""
+        close(intent, SUPERSEDED, now, note)
 
 
 _SIDES: dict = {}

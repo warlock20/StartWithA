@@ -38,7 +38,8 @@ from app.services.findings import MUST_EXIT
 from app.services.intents.core import (ALREADY_PENDING_MESSAGE, REOPEN_DAYS, IntentError, IntentSide, ago, close,
                                        format_day, journal, last_split_after, live_any, money, parse_date,
                                        parse_decimal, parse_int, parse_money, parse_text, pct_label, register,
-                                       review_label, review_on_from, save, split_factor_since, transactions_for)
+                                       review_label, review_on_from, save, side_for, split_factor_since,
+                                       transactions_for)
 from app.utils.financial_utils import get_historical_price
 from app.utils.time_utils import add_days, date, datetime, naive_utc, timedelta
 
@@ -48,6 +49,7 @@ SellIntentError = IntentError
 NOT_FOUND_MESSAGE = 'This sell decision is not pending any more.'
 NO_SHARES_MESSAGE = 'You held no shares on that date.'
 TAKEN_OVER_NOTE = 'Taken over for cash'
+REPLACED_BUY_NOTE = 'Replaced by a decision to sell'
 
 
 @dataclass
@@ -333,9 +335,13 @@ def create(user_id: int, company_id: int, data: dict, now: datetime) -> SellInte
     """Record a decision to sell. Raises LookupError for a company that is not the user's."""
     today = naive_utc(now).date()
     company, position = _held(user_id, company_id)
-    if company.id in live_for(user_id, [company.id]):
+    live = live_any(user_id, [company.id]).get(company.id)
+    if live is not None and live.side == 'sell':
         raise SellIntentError(ALREADY_PENDING_MESSAGE)
     intent = _fill(SellIntent(), user_id, company, position, data, today)
+    if live is not None:  # a buy plan: deciding to sell ends it
+        side_for(live.side).replaced(live, now, REPLACED_BUY_NOTE)
+        db.session.flush()
     save(intent)
     _refresh(intent, position, transactions_for(user_id, [company.id]).get(company.id, []), now)
     return intent
