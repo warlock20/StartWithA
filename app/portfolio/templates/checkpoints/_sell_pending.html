@@ -54,7 +54,7 @@
 
         {% if live %}
         <div class="cp-sell-notes">
-            <div><span class="cp-sell-note-label">Blocker:</span> {{ sp.blocker_label }}{% if sp.blocker_note %}. {{ sp.blocker_note }}{% endif %}</div>
+            {% if sp.blocker_label %}<div><span class="cp-sell-note-label">Blocker:</span> {{ sp.blocker_label }}{% if sp.blocker_note %}. {{ sp.blocker_note }}{% endif %}</div>{% endif %}
             <div><span class="cp-sell-note-label">Why:</span> {{ sp.reason_label }}{% if sp.reason_note %}: {{ sp.reason_note }}{% endif %}</div>
         </div>
 

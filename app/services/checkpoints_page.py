@@ -16,7 +16,6 @@
 
 """The Checkpoints page: metrics, per-position cards, date buckets and sold companies."""
 
-import json
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Optional
@@ -31,7 +30,7 @@ from app.models.portfolio import PortfolioPosition, Transaction
 from app.services import findings, sell_intents
 from app.services.portfolio_alerts import PortfolioAlertsService, held_text, source_text
 from app.services.position_coverage import exit_plan_stale_days, rule_freshness
-from app.models.sell_intent import BLOCKER_LABELS, BLOCKERS, REVIEW_DAYS
+from app.models.sell_intent import REVIEW_DAYS
 from app.services.currency_service import CurrencyService
 from app.utils.time_utils import add_days, date, now_utc, timedelta
 
@@ -61,14 +60,7 @@ _STATE_LABELS = {'met': 'Met', 'not_met': 'Not met', 'overdue': 'Overdue',
                  'due_soon': 'Due soon', 'upcoming': 'Upcoming'}
 _RULE_LABELS = {'triggered': 'Triggered', 'at_risk': 'At risk', 'held': 'Held through trigger',
                 'selling': 'Sell pending', 'intact': 'Intact', 'unchecked': 'Not checked yet'}
-_REVIEW_HELP = {
-    'illiquid': '14 days for illiquid. Change it if you like.',
-    'halted': '30 days for a halt or suspension.',
-    'delisted': '90 days for a delisted stock.',
-    'lockup': 'Enter the day the lock-up ends.',
-    'tax': 'Enter the day you can sell.',
-    'other': '30 days. Change it if you like.',
-}
+_REVIEW_HELP = f'When to look at it again if it is not sold. {REVIEW_DAYS} days unless you change it.'
 
 
 @dataclass
@@ -163,17 +155,12 @@ class SellForm:
     reason_note: str
     full_exit: bool
     target_pct: str
-    blockers: list  # (value, label)
-    blocker: str
-    blocker_note: str
     decided_on: str
     decided_price: str
     price_help: str
     limit_price: str
     review_on: str
     review_help: str
-    review_days: str  # JSON {blocker: days or null}
-    review_help_json: str
     intent_id: Optional[int] = None
     shrinking_needs_reason: bool = False
 
@@ -474,18 +461,9 @@ class CheckpointsPageService:
     def today_iso(self) -> str:
         return self._today.isoformat()
 
-    @property
-    def review_days_json(self) -> str:
-        return json.dumps(REVIEW_DAYS)
-
-    @property
-    def blocker_options(self) -> list:
-        return [(b, BLOCKER_LABELS[b]) for b in BLOCKERS]
-
     def next_review(self, view) -> str:
-        """The default next review for "Still selling": the blocker's interval from today, else empty."""
-        days = REVIEW_DAYS.get(view.blocker)
-        return add_days(self._today, days).isoformat() if days else ''
+        """The default next review for "Still selling": REVIEW_DAYS from today."""
+        return add_days(self._today, REVIEW_DAYS).isoformat()
 
     def _reason_options(self, company_id: int, current: Optional[str]) -> tuple:
         """(options, default) for the Why select: open exit rules and failed checkpoints first."""
@@ -530,12 +508,10 @@ class CheckpointsPageService:
         else:
             current = f'exit_rule:{rule_id}' if rule_id else None
         reasons, reason = self._reason_options(company_id, current)
-        blocker = view.blocker if view else 'illiquid'
-        days = REVIEW_DAYS.get(blocker)
         # A change is a new decision, dated today: the old one keeps the sales before it
         keep_review = view is not None and mode == 'change' and view.review_on >= self._today
         review_on = view.review_on.isoformat() if keep_review else (
-            add_days(self._today, days).isoformat() if days else '')
+            add_days(self._today, REVIEW_DAYS).isoformat())
         if mode == 'decide':
             url = url_for('portfolio.create_sell_intent')
         else:
@@ -548,13 +524,10 @@ class CheckpointsPageService:
             reason_note=(view.reason_note or '') if view else '',
             full_exit=True if mode == 'full_exit' else (view.full_exit if view else True),
             target_pct=f'{view.target_pct:g}' if view and view.target_pct else '30',
-            blockers=[(b, BLOCKER_LABELS[b]) for b in BLOCKERS], blocker=blocker,
-            blocker_note=(view.blocker_note or '') if view else '',
             decided_on=today, decided_price=current_price,
             price_help='Today’s price. Change it if you decided at another price.',
             limit_price=(view.limit_price_raw or '') if view else '',
-            review_on=review_on, review_help=_REVIEW_HELP[blocker],
-            review_days=json.dumps(REVIEW_DAYS), review_help_json=json.dumps(_REVIEW_HELP),
+            review_on=review_on, review_help=_REVIEW_HELP,
             intent_id=view.intent_id if view else None,
             shrinking_needs_reason=mode == 'change',
         )

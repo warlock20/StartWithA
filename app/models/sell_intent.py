@@ -22,7 +22,7 @@ from app.models.trade_intent import (CANCELLED, FILLED, LIVE_STATUSES, OPEN, PAR
                                      VOID, TradeIntent)
 
 __all__ = ['SellIntent', 'OPEN', 'PARTIAL', 'FILLED', 'CANCELLED', 'SUPERSEDED', 'VOID', 'STATUSES',
-           'LIVE_STATUSES', 'REASON_KINDS', 'REASON_LABELS', 'BLOCKERS', 'BLOCKER_LABELS', 'REVIEW_DAYS']
+           'LIVE_STATUSES', 'REASON_KINDS', 'REASON_LABELS', 'BLOCKER_LABELS', 'REVIEW_DAYS']
 
 REASON_KINDS = ('exit_rule', 'checkpoint', 'thesis', 'valuation', 'rebalance', 'other')
 REASON_LABELS = {
@@ -34,7 +34,7 @@ REASON_LABELS = {
     'other': 'Other',
 }
 
-BLOCKERS = ('illiquid', 'halted', 'delisted', 'lockup', 'tax', 'other')
+# What stopped the sale, on decisions made before the form stopped asking. Shown, never asked.
 BLOCKER_LABELS = {
     'illiquid': 'Illiquid: few or no buyers',
     'halted': 'Trading halted or suspended',
@@ -43,9 +43,8 @@ BLOCKER_LABELS = {
     'tax': 'Waiting for tax reasons',
     'other': 'Other',
 }
-# Days until the next review, by blocker. None: the user picks the date
-# (the lock-up end, the date the holding turns tax-free).
-REVIEW_DAYS = {'illiquid': 14, 'halted': 30, 'delisted': 90, 'lockup': None, 'tax': None, 'other': 30}
+# Days until a decision is looked at again, unless the user picks another date.
+REVIEW_DAYS = 14
 
 
 class SellIntent(TradeIntent):

@@ -1,19 +1,9 @@
 {# Still selling and Cancel decision forms for `sp` (SellPending); ids still_id and cancel_id. #}
 <form class="cp-sell-form cp-still-form" id="{{ still_id }}" data-url="{{ url_for('portfolio.still_selling_sell_intent', intent_id=sp.intent_id) }}"
-      data-review-days='{{ page.review_days_json }}' data-today="{{ page.today_iso }}" hidden>
+      data-today="{{ page.today_iso }}" hidden>
     <div class="cp-field-grid">
         <label class="cp-field">Next review
             <input type="date" name="review_on" value="{{ page.next_review(sp) }}" min="{{ page.today_iso }}" required>
-        </label>
-        <label class="cp-field">What is stopping the sale
-            <select name="blocker">
-                {% for value, label in page.blocker_options %}
-                <option value="{{ value }}"{% if value == sp.blocker %} selected{% endif %}>{{ label }}</option>
-                {% endfor %}
-            </select>
-        </label>
-        <label class="cp-field">Note (optional)
-            <input type="text" name="blocker_note" value="{{ sp.blocker_note or '' }}" maxlength="2000">
         </label>
     </div>
     <div class="cp-hold-buttons">
