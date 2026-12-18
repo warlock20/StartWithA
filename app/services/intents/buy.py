@@ -44,12 +44,12 @@ from app.models.trade_intent import (BUY, CANCELLED, FILLED, LIVE_STATUSES, OPEN
                                      TradeIntent)
 from app.services.config_service import get_config
 from app.services.currency_service import CurrencyService
+from app.services import watchlist_targets  # the module: watchlist_targets imports buy_zones
 from app.services.intents import buy_zones
 from app.services.intents.core import (REOPEN_DAYS, IntentError, IntentSide, ago, close, format_day, journal,
                                        live_any, money, parse_date, parse_decimal, parse_money, parse_text,
                                        pct_label, register, review_label, review_on_from, save,
                                        split_factor_between, transactions_for)
-from app.services.watchlist_targets import format_watch_value, near_target_pct
 from app.utils.time_utils import date, datetime, naive_utc, timedelta
 
 CENT = Decimal('0.01')
@@ -762,7 +762,7 @@ def _tranche_row(intent: BuyIntent, tranche: IntentTranche, parts: list, limit_n
     filled = Decimal(str(tranche.filled_base))
     within = Decimal(str(tranche.within_plan_base))
     room = max(Decimal(0), amount - filled)
-    limit_label = format_watch_value(metric, limit_now, cur) if limit_now is not None else 'at market'
+    limit_label = watchlist_targets.format_watch_value(metric, limit_now, cur) if limit_now is not None else 'at market'
     status = tranche.status
     if status == SKIPPED:
         return TrancheRow(tranche.id, tranche.seq, money(amount, base, 0), limit_label, limit_now, status,
@@ -821,14 +821,14 @@ def build_view(intent: BuyIntent, tranches: list, transactions: list, episodes: 
                            open_eps.get(tranche.id))
         rows.append(row)
         if limit_now is not None and tranche.status not in (T_FILLED, SKIPPED):
-            markers.append(Marker(f'T{tranche.seq} {format_watch_value(metric, limit_now, cur)}', limit_now, 'limit'))
+            markers.append(Marker(f'T{tranche.seq} {watchlist_targets.format_watch_value(metric, limit_now, cur)}', limit_now, 'limit'))
     if metric == 'price':
         for tranche in tranches:
             for part in result.parts.get(tranche.id, []):
                 if part.price is not None:
                     markers.append(Marker(f'bought {money(part.price, cur)}', part.price, 'bought'))
     if now_value is not None:
-        markers.insert(0, Marker(f'now {format_watch_value(metric, now_value, cur)}', now_value, 'now'))
+        markers.insert(0, Marker(f'now {watchlist_targets.format_watch_value(metric, now_value, cur)}', now_value, 'now'))
     days = (today - intent.decided_on).days
     extra = overshoot(intent)
     count = len(active)
@@ -841,7 +841,7 @@ def build_view(intent: BuyIntent, tranches: list, transactions: list, episodes: 
         bought_label=money(bought, base, 0), target_label=money(target, base, 0),
         to_invest_label=money(max(Decimal(0), target - bought), base, 0),
         metric=metric, metric_column=METRIC_COLUMN.get(metric, 'Max'), currency=cur,
-        now_value=now_value, now_label=format_watch_value(metric, now_value, cur) if now_value is not None else None,
+        now_value=now_value, now_label=watchlist_targets.format_watch_value(metric, now_value, cur) if now_value is not None else None,
         why=_why(intent, project), tranches=rows, markers=markers,
         near=any(r.pill_kind == 'near' for r in rows), in_zone=any(r.pill_kind == 'zone' for r in rows),
         overshoot_label=(f'{money(extra[1], base, 0)} bought against a plan of {money(target, base, 0)}'
@@ -862,7 +862,7 @@ def views_for(user_id: int, company_ids, today: date) -> dict:
     project_ids = [i.research_project_id for i in rows if i.research_project_id]
     projects = {p.id: p for p in ResearchProject.query.filter(ResearchProject.id.in_(project_ids))} \
         if project_ids else {}
-    near, tolerance = Decimal(str(near_target_pct(user_id))), tolerance_pct(user_id)
+    near, tolerance = Decimal(str(watchlist_targets.near_target_pct(user_id))), tolerance_pct(user_id)
     return {
         company_id: build_view(intent, tranches.get(intent.id, []), transactions.get(company_id, []), episodes,
                                open_eps, positions.get(company_id), projects.get(intent.research_project_id),
@@ -933,7 +933,7 @@ def transaction_notes(user_id: int, today: date) -> dict:
                 'amount': float(tranche.amount_base),
                 'room': float(max(Decimal(0), Decimal(str(tranche.amount_base)) - result.filled[tranche.id])),
                 'limit': float(limit_now) if limit_now is not None else None,
-                'limit_label': format_watch_value(intent.limit_metric, limit_now, intent.price_currency)
+                'limit_label': watchlist_targets.format_watch_value(intent.limit_metric, limit_now, intent.price_currency)
                 if limit_now is not None else 'at market',
                 'zone_since': format_day(episode.opened_at.date()) if episode is not None else None,
             })

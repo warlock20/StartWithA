@@ -29,6 +29,7 @@ from app.models.research import WATCH_TARGET_METRICS, WATCH_TARGET_METRIC_LABELS
 from app.services.config_service import get_config
 from app.services.currency_service import CurrencyService
 from app.services.financial_data import FinancialDataService
+from app.services.intents import buy_zones
 from app.utils.time_utils import add_days, ensure_timezone_aware, format_date, now_utc
 
 logger = logging.getLogger(__name__)
@@ -192,11 +193,12 @@ def _apply_fetch(project, metrics: Optional[dict], key_at_fetch: tuple) -> str:
 
 
 def check_all_targets(financial_service=None) -> dict:
-    """Fetch each watched ticker once and update every project's target state.
+    """Fetch each watched ticker once and update every project's target state and every live buy plan.
 
-    A fetch failure, a missing/mismatched value, a project changed during the
-    fetch or an error while updating one project skips that row without a hit
-    and the run carries on. Commits once per ticker.
+    Watchlist projects with a target and live buy plans with a tranche limit share one fetch per
+    ticker. A fetch failure, a missing/mismatched value, a project changed during the fetch or an
+    error while updating one row skips that row without a hit and the run carries on. Commits once
+    per ticker.
     """
     service = financial_service or FinancialDataService()
     projects = (
@@ -212,9 +214,15 @@ def check_all_targets(financial_service=None) -> dict:
     by_ticker = {}
     for project in projects:
         by_ticker.setdefault(project.company.ticker_symbol, []).append(project)
+    plans_by_ticker = buy_zones.live_by_ticker()
+    tickers = list(dict.fromkeys([*by_ticker, *plans_by_ticker]))
 
-    counts = {'tickers': len(by_ticker), 'checked': 0, 'hits': 0, 'skipped': 0}
-    for ticker, ticker_projects in by_ticker.items():
+    counts = {'tickers': len(tickers), 'checked': 0, 'hits': 0, 'skipped': 0,
+              'plans_checked': 0, 'zones_opened': 0, 'plans_skipped': 0}
+    for ticker in tickers:
+        ticker_projects = by_ticker.get(ticker, [])
+        ticker_plans = plans_by_ticker.get(ticker, [])
+        plan_ids = [plan.id for plan in ticker_plans]
         try:
             # Snapshot each target before the (slow) fetch to spot edits made meanwhile.
             keys = [(project.id, _target_key(project)) for project in ticker_projects]
@@ -223,9 +231,10 @@ def check_all_targets(financial_service=None) -> dict:
             logger.exception('Watchlist target fetch failed for %s', ticker)
             db.session.rollback()
             counts['skipped'] += len(ticker_projects)
+            counts['plans_skipped'] += len(ticker_plans)
             continue
 
-        tally = {'checked': 0, 'hits': 0, 'skipped': 0}
+        tally = {'checked': 0, 'hits': 0, 'skipped': 0, 'plans_checked': 0, 'zones_opened': 0, 'plans_skipped': 0}
         for project, (project_id, key) in zip(ticker_projects, keys):
             try:
                 with db.session.begin_nested():
@@ -240,12 +249,26 @@ def check_all_targets(financial_service=None) -> dict:
                 tally['checked'] += 1
                 tally['hits'] += outcome == 'hit'
 
+        for plan, plan_id in zip(ticker_plans, plan_ids):
+            try:
+                with db.session.begin_nested():
+                    outcome = buy_zones.apply_fetch(plan, metrics, now_utc())
+            except Exception:
+                logger.exception('Buy plan check failed for intent %s (%s)', plan_id, ticker)
+                outcome = 'skipped'
+            if outcome == 'skipped':
+                tally['plans_skipped'] += 1
+            else:
+                tally['plans_checked'] += 1
+                tally['zones_opened'] += outcome == 'opened'
+
         try:
             db.session.commit()
         except Exception:
             logger.exception('Watchlist target commit failed for %s', ticker)
             db.session.rollback()
             counts['skipped'] += len(ticker_projects)
+            counts['plans_skipped'] += len(ticker_plans)
             continue
         for key, value in tally.items():
             counts[key] += value

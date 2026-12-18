@@ -1,0 +1,195 @@
+# StartWithA
+# Copyright (C) 2024-2026 Kiran Mathews
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+"""Buy-zone episodes: the nightly check opens them, purchases and the clock answer them."""
+
+from datetime import timedelta
+from decimal import Decimal
+
+import pytest
+
+from app import db
+from app.models import BuyZoneEpisode, IntentTranche, JournalEntry
+from app.models.portfolio import Transaction
+from app.services import watchlist_targets
+from app.services.currency_service import CurrencyService
+from app.services.intents import buy, buy_zones
+from app.services.intents.core import IntentError
+from app.utils.time_utils import now_utc
+from conftest import _make_company, _make_user
+
+NOW = now_utc()
+TODAY = NOW.date()
+
+
+class FakeService:
+    def __init__(self, values):
+        self.values = values
+        self.calls = []
+
+    def get_watch_metrics(self, ticker):
+        self.calls.append(ticker)
+        value = self.values.get(ticker)
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+
+def _metrics(price, currency='EUR'):
+    return {'price': price, 'market_cap': None, 'enterprise_value': None, 'currency': currency}
+
+
+@pytest.fixture
+def plan(app_context, monkeypatch):
+    """A EUR plan for HLG.DE: €5,000 at market, €7,500 up to €8.50, €7,500 up to €7.50."""
+    monkeypatch.setattr(CurrencyService, 'get_exchange_rate', classmethod(
+        lambda cls, f, t, d=None, strict=False: Decimal('1')))
+    user = _make_user()
+    user.base_currency = 'EUR'
+    company = _make_company(user.id, name='Hellgrund Logistik AG', ticker='HLG.DE')
+    company.reporting_currency = 'EUR'
+    intent = buy.create(user.id, company.id, {
+        'target': '20000', 'reason_kind': 'add_on_price',
+        'tranches': [{'amount': '5000'}, {'amount': '7500', 'limit': '8.50'}, {'amount': '7500', 'limit': '7.50'}]},
+        NOW)
+    db.session.commit()
+    return user, company, intent
+
+
+def _tranches(intent):
+    return IntentTranche.query.filter_by(intent_id=intent.id).order_by(IntentTranche.seq).all()
+
+
+def _check(values):
+    service = FakeService(values)
+    counts = watchlist_targets.check_all_targets(service)
+    return service, counts
+
+
+def test_nightly_check_opens_an_episode_per_tranche_reached(plan):
+    user, company, intent = plan
+    service, counts = _check({'HLG.DE': _metrics(8.4)})
+    assert service.calls == ['HLG.DE']
+    assert counts['plans_checked'] == 1 and counts['zones_opened'] == 1
+    episode = BuyZoneEpisode.query.one()
+    assert episode.tranche_id == _tranches(intent)[1].id
+    assert episode.response == 'pending' and episode.value_at_open == Decimal('8.4')
+    assert _tranches(intent)[1].status == 'in_zone'
+    db.session.refresh(intent)
+    assert intent.last_value == Decimal('8.4')
+    assert [e.id for e in buy_zones.alerting(user.id)] == [episode.id]
+
+
+def test_one_fetch_is_shared_with_the_watchlist(plan):
+    user, company, intent = plan
+    service, counts = _check({'HLG.DE': _metrics(9.0)})
+    assert service.calls == ['HLG.DE'] and counts['tickers'] == 1
+    assert BuyZoneEpisode.query.count() == 0
+
+
+def test_a_currency_mismatch_or_failed_fetch_skips_the_plan(plan):
+    _, counts = _check({'HLG.DE': _metrics(8.4, 'USD')})
+    assert counts['plans_skipped'] == 1
+    _, counts = _check({'HLG.DE': RuntimeError('down')})
+    assert counts['plans_skipped'] == 1
+    assert BuyZoneEpisode.query.count() == 0
+
+
+def test_staying_in_the_zone_updates_the_episode(plan):
+    user, company, intent = plan
+    _check({'HLG.DE': _metrics(8.4)})
+    _check({'HLG.DE': _metrics(8.1)})
+    episode = BuyZoneEpisode.query.one()
+    assert episode.best_value == Decimal('8.1') and episode.last_value == Decimal('8.1')
+
+
+def test_running_away_closes_the_episode(plan):
+    user, company, intent = plan
+    _check({'HLG.DE': _metrics(8.4)})
+    _check({'HLG.DE': _metrics(8.6)})  # above the limit but within 2%: still open
+    assert BuyZoneEpisode.query.one().closed_at is None
+    _check({'HLG.DE': _metrics(8.8)})
+    episode = BuyZoneEpisode.query.one()
+    assert episode.response == 'ran_away' and episode.close_reason == 'left_zone'
+    assert _tranches(intent)[1].status == 'waiting'
+
+
+def test_a_purchase_answers_bought(plan):
+    user, company, intent = plan
+    _check({'HLG.DE': _metrics(8.4)})
+    db.session.add(Transaction(user_id=user.id, company_id=company.id, type='BUY', date=TODAY, quantity=500,
+                               currency='EUR', price_per_share=Decimal('8.4'), price_per_share_base=Decimal('8.4'),
+                               exchange_rate=Decimal('1'), fees=Decimal('0'), fees_base=Decimal('0')))
+    db.session.flush()
+    buy.resolve(user.id, NOW)
+    episode = BuyZoneEpisode.query.one()
+    assert episode.response == 'bought' and episode.close_reason == 'bought'
+
+
+def test_no_answer_for_two_weeks_is_ignored(plan):
+    user, company, intent = plan
+    _check({'HLG.DE': _metrics(8.4)})
+    buy_zones.resolve(user.id, NOW + timedelta(days=14, minutes=1))
+    episode = BuyZoneEpisode.query.one()
+    assert episode.response == 'ignored' and episode.closed_at is None
+    assert [e.id for e in buy_zones.alerting(user.id)] == [episode.id]
+
+
+def test_not_now_journals_and_asks_again_five_percent_lower(plan):
+    user, company, intent = plan
+    _check({'HLG.DE': _metrics(8.4)})
+    episode = BuyZoneEpisode.query.one()
+    with pytest.raises(IntentError, match='Say why'):
+        buy_zones.not_now(user.id, episode.id, '', NOW)
+    buy_zones.not_now(user.id, episode.id, 'Waiting for the Q4 numbers', NOW)
+    db.session.commit()
+    entry = JournalEntry.query.one()
+    assert entry.title == 'Not buying HLG.DE now at €8.40' and entry.source == 'buy_intent'
+    assert buy_zones.alerting(user.id) == []
+    _check({'HLG.DE': _metrics(8.0)})  # 4.8% lower: not yet
+    assert BuyZoneEpisode.query.one().response == 'not_now'
+    _check({'HLG.DE': _metrics(7.95)})  # 5.4% lower: ask again
+    assert BuyZoneEpisode.query.filter_by(tranche_id=episode.tranche_id).one().response == 'pending'
+
+
+def test_not_now_refuses_another_user(plan):
+    user, company, intent = plan
+    _check({'HLG.DE': _metrics(8.4)})
+    other = _make_user('other@example.com')
+    with pytest.raises(LookupError):
+        buy_zones.not_now(other.id, BuyZoneEpisode.query.one().id, 'no', NOW)
+
+
+def test_closing_the_plan_closes_its_episodes(plan):
+    user, company, intent = plan
+    _check({'HLG.DE': _metrics(8.4)})
+    buy.cancel(user.id, intent.id, 'Changed my mind', NOW)
+    assert BuyZoneEpisode.query.one().close_reason == 'intent_closed'
+    _, counts = _check({'HLG.DE': _metrics(8.0)})
+    assert counts['tickers'] == 0
+
+
+def test_a_plan_at_market_only_is_not_checked(app_context, monkeypatch):
+    monkeypatch.setattr(CurrencyService, 'get_exchange_rate', classmethod(
+        lambda cls, f, t, d=None, strict=False: Decimal('1')))
+    user = _make_user()
+    user.base_currency = 'EUR'
+    company = _make_company(user.id, ticker='ABC.DE')
+    company.reporting_currency = 'EUR'
+    buy.create(user.id, company.id, {'target': '1000', 'reason_kind': 'rebalance'}, NOW)
+    db.session.commit()
+    service, counts = _check({})
+    assert service.calls == [] and counts['tickers'] == 0
