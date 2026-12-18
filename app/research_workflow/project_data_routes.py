@@ -38,6 +38,7 @@ from app.utils.auth_utils import owned_or_404
 from app.services.export_service import resolve_checklist_id
 from app.services.research_quality import calculate_research_quality
 from app.services.findings import finding_entries
+from app.features import user_has_feature
 from app.services.intents import buy as buy_intents
 from app.services.intents.core import IntentError
 from app.services.watchlist_targets import clear_target
@@ -118,11 +119,14 @@ def project_summary(project_id):
                 if project.company_id else [])
 
     buy_plan = None
-    if project.company_id:
+    if project.company_id and user_has_feature(current_user, 'portfolio_intelligence'):
         today = now_utc().date()
         live = buy_intents.live_for(current_user.id, [project.company_id]).get(project.company_id)
+        own = buy_intents.last_for_project(current_user.id, project.id)
         buy_plan = {
             'live_summary': buy_intents.company_summary(current_user.id, project.company_id) if live else None,
+            # This research's plan has ended: saving the decision again must not start another
+            'closed_note': buy_intents.closed_note(own) if live is None and own is not None else None,
             'sizing': buy_intents.sizing_context(
                 current_user.id, project.company_id, today, 'summaryBuyPlan',
                 price_url=url_for('research_workflow.watch_metrics', project_id=project.id)
@@ -219,7 +223,9 @@ def save_project_decision(project_id):
             ))
 
         try:
-            plan = buy_intents.on_research_decision(project, previous[0], request.form.to_dict(), now_utc())
+            plan = buy_intents.on_research_decision(
+                project, previous[0], request.form.to_dict(), now_utc(),
+                can_create=user_has_feature(current_user, 'portfolio_intelligence'))
         except IntentError as e:
             db.session.rollback()
             if request.headers.get('Content-Type') == 'application/x-www-form-urlencoded':

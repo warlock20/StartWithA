@@ -40,13 +40,13 @@ from app.models import (BuyIntent, BuyZoneEpisode, Company, IntentTranche, Inten
 from app.models.buy_intent import (IN_ZONE, LIMIT_METRICS, MAX_TRANCHES, REASON_KINDS, REASON_LABELS, REVIEW_DAYS,
                                    SKIPPED, T_FILLED, T_PARTIAL, WAITING)
 from app.models.portfolio import ExchangeRate, shares_held_on
-from app.models.trade_intent import (BUY, CANCELLED, FILLED, LIVE_STATUSES, OPEN, PARTIAL, SELL, SUPERSEDED,
+from app.models.trade_intent import (BUY, CANCELLED, FILLED, LIVE_STATUSES, OPEN, PARTIAL, SELL, SUPERSEDED, VOID,
                                      TradeIntent)
 from app.services.config_service import get_config
 from app.services.currency_service import CurrencyService
 from app.services import watchlist_targets  # the module: watchlist_targets imports buy_zones
 from app.services.intents import buy_zones
-from app.services.intents.core import (REOPEN_DAYS, IntentError, IntentSide, ago, close, format_day, journal,
+from app.services.intents.core import (MAX_LIMIT, REOPEN_DAYS, IntentError, IntentSide, ago, close, format_day, journal,
                                        live_any, money, parse_date, parse_decimal, parse_money, parse_text,
                                        pct_label, register, review_label, review_on_from, save,
                                        split_factor_between, transactions_for)
@@ -119,12 +119,17 @@ def portfolio_value(user_id: int) -> Decimal:
 
 
 def limit_currency(company: Company, position: Optional[PortfolioPosition]) -> str:
-    """The currency of a plan's limits: the position's, else the company's trading currency."""
+    """The currency of a plan's limits, the one the stock trades in: the position's, else the ticker's.
+
+    The reporting currency (of the financial statements) is the last resort: a company reporting in
+    TWD can trade as a USD ADR, and the nightly check skips a plan whose currency is not the quote's.
+    The sizing step sends the quote's own currency when it could fetch it (limit_currency).
+    """
     if position is not None and position.currency:
         return position.currency.upper()
-    if company.reporting_currency:
-        return company.reporting_currency.upper()
-    return CurrencyService.detect_currency_from_ticker(company.ticker_symbol or '').upper()
+    if company.ticker_symbol:
+        return CurrencyService.detect_currency_from_ticker(company.ticker_symbol).upper()
+    return (company.reporting_currency or 'USD').upper()
 
 
 # Input
@@ -165,7 +170,7 @@ def parse_plan(data: dict, currency: str, portfolio_total: Decimal) -> tuple:
     tranches = []
     for seq, item in enumerate(raw, 1):
         amount = parse_money(item.get('amount'), f'amount of tranche {seq}', places=2, required=True)
-        limit = parse_money(item.get('limit'), f'maximum of tranche {seq}', places=4)
+        limit = parse_money(item.get('limit'), f'maximum of tranche {seq}', places=4, maximum=MAX_LIMIT)
         tranches.append((amount, limit))
     total = sum(a for a, _ in tranches)
     if pct is not None and abs(total - target) < Decimal('1'):
@@ -295,8 +300,8 @@ def pour(intent: BuyIntent, tranches: list, transactions: list, episodes: dict, 
 
 
 def _refresh(intent: BuyIntent, tranches: list, transactions: list, episodes: dict, open_eps: dict, base: str,
-             tolerance: Decimal, now: datetime) -> None:
-    """Recompute the tranches' fill and the intent's filled_pct and status."""
+             tolerance: Decimal, now: datetime) -> Pour:
+    """Recompute the tranches' fill and the intent's filled_pct and status. Returns the pour."""
     result = pour(intent, tranches, transactions, episodes, base, tolerance)
     all_done = True
     for tranche in tranches:
@@ -327,22 +332,23 @@ def _refresh(intent: BuyIntent, tranches: list, transactions: list, episodes: di
 
     if intent.status == FILLED:
         if all_done or intent.closed_at is None:
-            return
+            return result
         # A filling purchase was deleted or edited: re-open, unless another decision is live by now.
         others = live_any(intent.user_id, [intent.company_id])
         if others and others[intent.company_id].id != intent.id:
-            return
+            return result
         intent.status = PARTIAL if result.bought > 0 else OPEN
         intent.closed_at = None
         intent.close_note = None
-        return
+        return result
     if all_done:
         close(intent, FILLED, now)
         buy_zones.close_for_intent(intent.id, 'intent_closed', now)
-        return
+        return result
     status = PARTIAL if result.bought > 0 else OPEN
     if intent.status != status:
         intent.status = status
+    return result
 
 
 def _context(user_id: int, intents: list) -> tuple:
@@ -367,6 +373,7 @@ def resolve(user_id: int, now: datetime) -> bool:
                               db.and_(BuyIntent.status == FILLED, BuyIntent.closed_at >= cutoff)))
                .order_by(BuyIntent.id).all())
     changed = False
+    bought_on = {}  # tranche id -> the dates of the purchases poured into it
     if intents:
         tranches, transactions, episodes, open_eps = _context(user_id, intents)
         base, tolerance = _base_currency(user_id), tolerance_pct(user_id)
@@ -374,14 +381,17 @@ def resolve(user_id: int, now: datetime) -> bool:
             rows = tranches.get(intent.id, [])
             before = (intent.status, intent.filled_pct, intent.closed_at,
                       [(t.status, t.filled_base, t.within_plan_base) for t in rows])
-            _refresh(intent, rows, transactions.get(intent.company_id, []), episodes, open_eps, base, tolerance, now)
+            result = _refresh(intent, rows, transactions.get(intent.company_id, []), episodes, open_eps, base,
+                              tolerance, now)
+            for tranche_id, parts in result.parts.items():
+                bought_on[tranche_id] = [part.txn.date for part in parts]
             db.session.flush()
             after = (intent.status, intent.filled_pct, intent.closed_at,
                      [(t.status, Decimal(str(t.filled_base)), Decimal(str(t.within_plan_base))) for t in rows])
             before = (before[0], before[1], before[2],
                       [(s, Decimal(str(f)), Decimal(str(w))) for s, f, w in before[3]])
             changed = changed or before != after
-    return buy_zones.resolve(user_id, now) or changed
+    return buy_zones.resolve(user_id, now, bought_on) or changed
 
 
 # Actions
@@ -452,7 +462,9 @@ def create(user_id: int, company_id: int, data: dict, now: datetime, project=Non
     decided_on = parse_date(data.get('decided_on'), 'decision date') or today
     if decided_on > today:
         raise IntentError('The decision date cannot be in the future.')
-    currency = (data.get('limit_currency') or limit_currency(company, position)).upper()
+    currency = (parse_text(data.get('limit_currency')) or limit_currency(company, position)).upper()
+    if len(currency) != 3 or not currency.isalpha():
+        raise IntentError('Unknown currency.')
     decided_price = parse_money(data.get('decided_price'), 'price when decided')
     if decided_price is None and position is not None and position.current_price is not None \
             and (position.currency or '').upper() == currency:
@@ -527,7 +539,12 @@ def edit_plan(user_id: int, intent_id: int, data: dict, now: datetime) -> BuyInt
                 _log(intent, tranche, 'amount', tranche.amount_base, amount, note, now)
                 tranche.amount_base = amount
         if 'limit' in item:
-            typed = parse_money(item.get('limit'), f'maximum of {label}', places=4)
+            typed = parse_money(item.get('limit'), f'maximum of {label}', places=4, maximum=MAX_LIMIT)
+            # The form shows today's limit at 4 decimals: typed back unchanged, it is not a change
+            # (a limit split-adjusted to 33.3333... must not be re-stored as 99.9999)
+            shown = limit_input(buy_zones.limit_today(intent, tranche, splits), intent.limit_metric)
+            if (typed is None and not shown) or (typed is not None and shown and typed == Decimal(shown)):
+                continue
             stored = (typed * factor).quantize(Decimal('0.0001')) if typed is not None else None
             old = Decimal(str(tranche.limit_value)) if tranche.limit_value is not None else None
             if stored != old:
@@ -538,7 +555,7 @@ def edit_plan(user_id: int, intent_id: int, data: dict, now: datetime) -> BuyInt
     next_seq = max((t.seq for t in rows), default=0) + 1
     for offset, item in enumerate(added):
         amount = parse_money(item.get('amount'), 'amount of the new tranche', places=2, required=True)
-        typed = parse_money(item.get('limit'), 'maximum of the new tranche', places=4)
+        typed = parse_money(item.get('limit'), 'maximum of the new tranche', places=4, maximum=MAX_LIMIT)
         tranche = IntentTranche(intent_id=intent.id, seq=next_seq + offset, amount_base=amount,
                                 limit_value=(typed * factor).quantize(Decimal('0.0001')) if typed is not None else None,
                                 filled_base=0, within_plan_base=0, status=WAITING)
@@ -1084,7 +1101,8 @@ def watchlist_cells(user_id: int, company_ids, today: date) -> dict:
             state, text = 'market', f'{view.to_invest_label} to invest at market'
         amount = next((t for t in view.tranches if t.status not in (T_FILLED, SKIPPED)), None)
         out[company_id] = {'buy_plan_state': state, 'buy_plan_text': text,
-                           'buy_plan_amount': float(view.target - view.bought) if amount else None}
+                           'buy_plan_amount': float(view.target - view.bought) if amount else None,
+                           'buy_plan_project_id': view.research_project_id}
     return out
 
 
@@ -1113,6 +1131,17 @@ def sizing_context(user_id: int, company_id: int, today: date, dom_id: str, pric
     }
 
 
+def limit_input(value: Optional[Decimal], metric: str) -> str:
+    """A limit as the Edit plan form shows it: 4 decimals at most, trailing zeros dropped, at least 2 for prices."""
+    if value is None:
+        return ''
+    text = f'{Decimal(str(value)).quantize(Decimal("0.0001")):f}'.rstrip('0').rstrip('.')
+    if metric == 'price':
+        whole, _, decimals = text.partition('.')
+        text = f'{whole}.{decimals.ljust(2, "0")}'
+    return text
+
+
 def edit_context(user_id: int, intent: BuyIntent, today: date) -> dict:
     """The Edit plan form: every tranche, filled ones read-only, limits in today's terms."""
     splits = transactions_for(user_id, [intent.company_id], ('SPLIT',)).get(intent.company_id, [])
@@ -1122,8 +1151,7 @@ def edit_context(user_id: int, intent: BuyIntent, today: date) -> dict:
         filled = Decimal(str(tranche.filled_base))
         rows.append({
             'id': tranche.id, 'seq': tranche.seq, 'amount': f'{Decimal(str(tranche.amount_base)):.2f}',
-            'limit': f'{limit_now:.2f}' if limit_now is not None and intent.limit_metric == 'price'
-            else (f'{limit_now:.0f}' if limit_now is not None else ''),
+            'limit': limit_input(limit_now, intent.limit_metric),
             'filled': float(filled), 'filled_label': money(filled, intent.amount_currency, 0),
             'locked': tranche.status in (T_FILLED, SKIPPED), 'skipped': tranche.status == SKIPPED,
             'min_amount': float(filled),
@@ -1142,16 +1170,22 @@ def _has_plan(data: dict) -> bool:
     return bool(parse_text(data.get('target')) or parse_text(data.get('target_pct')))
 
 
-def on_research_decision(project, previous_decision: Optional[str], data: dict, now: datetime) -> Optional[BuyIntent]:
+def on_research_decision(project, previous_decision: Optional[str], data: dict, now: datetime,
+                         can_create: bool = True) -> Optional[BuyIntent]:
     """Keep the company's buy plan in step with a research decision.
 
-    invest with a sizing step: a plan (replacing a live plan from this project). watchlist with a
-    target and an amount: one tranche of that amount at the target. pass, or watchlist without an
-    amount: the plan this decision made is closed (a pass closes any buy plan for the company).
+    invest with a sizing step: a plan (replacing a waiting plan from this project). watchlist with a
+    target and an amount: one tranche of that amount at the target. A pass closes any buy plan for the
+    company; watchlist with the amount field left empty closes the plan this project made. A save
+    whose form has no amount field (the summary page's Watchlist) leaves the plan as it is. A plan
+    from elsewhere (Decide to add, another project) is never replaced: Edit plan changes it.
+    can_create: False for users without buy plans (portfolio_intelligence); only closing happens.
     """
     if not project.company_id:
         return None
     data = data if isinstance(data, dict) else {}
+    if not can_create:
+        data = {}
     live = live_any(project.user_id, [project.company_id]).get(project.company_id)
     live_buy = live if live is not None and live.side == BUY else None
     from_here = live_buy is not None and live_buy.research_project_id == project.id
@@ -1165,11 +1199,20 @@ def on_research_decision(project, previous_decision: Optional[str], data: dict, 
             return None
         if live is not None and live.side == SELL:
             raise IntentError(SELL_PENDING_MESSAGE)
+        if live_buy is not None and not from_here:
+            raise IntentError(ALREADY_LIVE_MESSAGE)
         if from_here and live_buy.filled_pct:
             raise IntentError('This plan is part bought already. Change it with Edit plan.')
         return create(project.user_id, project.company_id, dict(data, reason_note=data.get('reason_note')),
-                      now, project=project, replace=live_buy is not None)
+                      now, project=project, replace=from_here)
     if decision == 'watchlist':
+        if 'watch_amount' not in data:
+            # No amount field in this form: the plan stays, following the target if it moved
+            if previous_decision == 'watchlist':
+                on_watch_target_changed(project, now)
+            elif from_here:
+                close_for_research(live_buy, CANCELLED, 'Research moved to the watchlist without a buy amount', now)
+            return live_buy if from_here and live_buy.status in LIVE_STATUSES else None
         amount = parse_money(data.get('watch_amount'), 'amount to buy', places=2)
         if amount is None or project.watch_target_value is None or not project.watch_target_metric:
             if from_here:
@@ -1177,6 +1220,8 @@ def on_research_decision(project, previous_decision: Optional[str], data: dict, 
             return None
         if live is not None and live.side == SELL:
             raise IntentError(SELL_PENDING_MESSAGE)
+        if live_buy is not None and not from_here:
+            raise IntentError(ALREADY_LIVE_MESSAGE)
         if from_here and live_buy.filled_pct:
             on_watch_target_changed(project, now)  # part bought: only a waiting one-tranche plan follows
             return live_buy
@@ -1186,16 +1231,30 @@ def on_research_decision(project, previous_decision: Optional[str], data: dict, 
             'tranches': [{'amount': str(amount), 'limit': str(project.watch_target_value)}],
             'review_on': data.get('review_on'),
         }
-        if from_here and not live_buy.filled_pct:
+        if from_here:
             rows = [t for t in tranches_for([live_buy.id])[live_buy.id] if t.status != SKIPPED]
             if (len(rows) == 1 and Decimal(str(rows[0].amount_base)) == amount
                     and rows[0].limit_value is not None
                     and Decimal(str(rows[0].limit_value)) == Decimal(str(project.watch_target_value))
                     and live_buy.limit_metric == project.watch_target_metric):
                 return live_buy  # re-saved unchanged
-        return create(project.user_id, project.company_id, plan, now, project=project,
-                      replace=live_buy is not None)
+        return create(project.user_id, project.company_id, plan, now, project=project, replace=from_here)
     return None
+
+
+def last_for_project(user_id: int, project_id: int) -> Optional[BuyIntent]:
+    """The newest buy plan a research project made, any status."""
+    return (BuyIntent.query.filter_by(user_id=user_id, research_project_id=project_id)
+            .order_by(BuyIntent.id.desc()).first())
+
+
+def closed_note(intent: BuyIntent) -> str:
+    """Why the summary page offers no sizing step: this research's plan has ended."""
+    how = {FILLED: 'was bought in full', CANCELLED: 'was cancelled', SUPERSEDED: 'was replaced',
+           VOID: 'was voided'}.get(intent.status, 'has ended')
+    day = format_day(intent.closed_at.date()) if intent.closed_at else format_day(intent.decided_on)
+    return (f'The buy plan from this research {how} on {day}. Saving the decision again does not start '
+            'a new one: use Decide to add on the Checkpoints page.')
 
 
 def on_research_closed(project, note: str, now: datetime) -> None:

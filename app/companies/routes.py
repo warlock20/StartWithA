@@ -60,6 +60,7 @@ from app.services.sector_service import SectorService
 from app.services.export_service import export_company_journey, safe_name
 from app.services.exit_watch import episodes as exit_episodes, view as exit_view
 from app.services.intents import core as intents_core
+from app.features import user_has_feature
 from app.services.intents import buy as buy_intents
 from app.services.intents import sell as sell_intents
 from app.services.findings import FINDING_TYPES, GREEN_FLAG, MUST_EXIT, RED_FLAG, finding_entries
@@ -676,6 +677,8 @@ def _format_intrinsic_value_label(company):
 
 
 def _buy_plan_context(company_id: int, is_held: bool, today) -> Optional[dict]:
+    if not user_has_feature(current_user, 'portfolio_intelligence'):
+        return None  # the plan routes are pro: no Edit or Cancel the user could not use
     view = buy_intents.views_for(current_user.id, [company_id], today).get(company_id)
     if view is None:
         return None

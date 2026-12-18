@@ -37,6 +37,7 @@ from app.services.transaction_service import (
 from app.services.cash_service import CashService
 from app.services.decision_journals import current_opening_decision, inherited_thesis
 from app.services.findings import MUST_EXIT
+from app.features import user_has_feature
 from app.services.intents import buy as buy_intents
 from app.services.intents import sell as sell_intents
 from app.services.corporate_action_display import row_fields as corporate_row_fields
@@ -367,7 +368,8 @@ def _add_transaction_context():
         # Live sell decisions: a note on a SELL, a warning on a BUY
         'sell_intent_notes': sell_intents.transaction_notes(current_user.id),
         # Live buy plans: which tranche a BUY fills and whether it is within plan; a warning on a SELL
-        'buy_plan_notes': buy_intents.transaction_notes(current_user.id, now_utc().date()),
+        'buy_plan_notes': (buy_intents.transaction_notes(current_user.id, now_utc().date())
+                           if user_has_feature(current_user, 'portfolio_intelligence') else {}),
     }
 
 

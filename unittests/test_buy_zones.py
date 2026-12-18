@@ -127,10 +127,10 @@ def test_running_away_closes_the_episode(plan):
     assert _tranches(intent)[1].status == 'waiting'
 
 
-def test_a_purchase_answers_bought(plan):
+def test_a_purchase_into_the_tranche_answers_bought(plan):
     user, company, intent = plan
     _check({'HLG.DE': _metrics(8.4)})
-    db.session.add(Transaction(user_id=user.id, company_id=company.id, type='BUY', date=TODAY, quantity=500,
+    db.session.add(Transaction(user_id=user.id, company_id=company.id, type='BUY', date=TODAY, quantity=700,
                                currency='EUR', price_per_share=Decimal('8.4'), price_per_share_base=Decimal('8.4'),
                                exchange_rate=Decimal('1'), fees=Decimal('0'), fees_base=Decimal('0')))
     db.session.flush()
@@ -142,7 +142,7 @@ def test_a_purchase_answers_bought(plan):
 def test_no_answer_for_two_weeks_is_ignored(plan):
     user, company, intent = plan
     _check({'HLG.DE': _metrics(8.4)})
-    buy_zones.resolve(user.id, NOW + timedelta(days=14, minutes=1))
+    buy_zones.resolve(user.id, NOW + timedelta(days=14, minutes=1), {})
     episode = BuyZoneEpisode.query.one()
     assert episode.response == 'ignored' and episode.closed_at is None
     assert [e.id for e in buy_zones.alerting(user.id)] == [episode.id]
@@ -193,3 +193,40 @@ def test_a_plan_at_market_only_is_not_checked(app_context, monkeypatch):
     db.session.commit()
     service, counts = _check({})
     assert service.calls == [] and counts['tickers'] == 0
+
+
+def _buy(user, company, amount_eur, price, on=None):
+    db.session.add(Transaction(user_id=user.id, company_id=company.id, type='BUY', date=on or TODAY,
+                               quantity=int(Decimal(amount_eur) / Decimal(price)), currency='EUR',
+                               price_per_share=Decimal(price), price_per_share_base=Decimal(price),
+                               exchange_rate=Decimal('1'), fees=Decimal('0'), fees_base=Decimal('0')))
+    db.session.flush()
+
+
+def test_a_top_up_of_another_tranche_does_not_answer_the_alert(plan):
+    user, company, intent = plan
+    _check({'HLG.DE': _metrics(8.4)})
+    episode = BuyZoneEpisode.query.one()
+    buy_zones.not_now(user.id, episode.id, 'Q4 numbers first', NOW)
+    _buy(user, company, '1000', '8.40')  # goes into tranche 1 (at market)
+    buy.resolve(user.id, NOW)
+    db.session.refresh(episode)
+    assert episode.closed_at is None and episode.response == 'not_now'
+
+
+def test_a_purchase_into_the_tranche_answers_it_and_not_now_carries_over(plan):
+    user, company, intent = plan
+    _buy(user, company, '5000', '8.40')  # tranche 1 full
+    db.session.commit()
+    _check({'HLG.DE': _metrics(8.4)})
+    episode = BuyZoneEpisode.query.one()
+    buy_zones.not_now(user.id, episode.id, 'Waiting for Q4', NOW)
+    _buy(user, company, '2100', '8.40')  # part of tranche 2
+    buy.resolve(user.id, NOW)
+    db.session.commit()
+    db.session.refresh(episode)
+    assert episode.response == 'bought'
+    _check({'HLG.DE': _metrics(8.3)})  # back in the zone, not 5% below the Not now: still not now
+    reopened = BuyZoneEpisode.query.filter(BuyZoneEpisode.closed_at.is_(None)).one()
+    assert reopened.response == 'not_now'
+    assert buy_zones.alerting(user.id) == []

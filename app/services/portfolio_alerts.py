@@ -446,7 +446,7 @@ class PortfolioAlertsService:
         """Edit plan lives on the Checkpoints card when held, else on the company page."""
         if company_id in self._held_ids:
             return ItemAction('Edit plan', 'link', 'portfolio.checkpoint_reminders',
-                              {'_anchor': f'cp-card-{company_id}', 'edit_plan': company_id})
+                              {'tab': 'positions', 'edit_plan': company_id, '_anchor': f'cp-card-{company_id}'})
         return ItemAction('Edit plan', 'link', 'companies.company_detail',
                           {'company_id': company_id, '_anchor': 'buy-plan'})
 

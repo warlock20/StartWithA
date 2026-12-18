@@ -479,7 +479,7 @@
                     </div>
                     {% if project.company and project.company.ticker_symbol %}
                     <div class="mb-3 d-none" id="watchTargetWrap" data-metrics-url="{{ url_for('research_workflow.watch_metrics', project_id=project.id) }}">
-                        {% set buy_amount_field = true %}
+                        {% set buy_amount_field = has_feature('portfolio_intelligence') %}
                         {% include 'partials/_watch_target_fields.html' %}
                     </div>
                     {% else %}

@@ -417,7 +417,7 @@
         </div>
     </div>
 </div>
-<template id="watchTargetFieldsTpl">{% with project = {'company': none}, buy_amount_field = true %}{% include 'partials/_watch_target_fields.html' %}{% endwith %}</template>
+<template id="watchTargetFieldsTpl">{% with project = {'company': none}, buy_amount_field = has_feature('portfolio_intelligence') %}{% include 'partials/_watch_target_fields.html' %}{% endwith %}</template>
 {% endblock %}
 
 {% block scripts %}
@@ -702,6 +702,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     cssClass: "dt-cell-wrap",
                     field: "buy_plan_state",
                     headerSort: false,
+                    visible: {{ 'true' if has_feature('portfolio_intelligence') else 'false' }},
                     minWidth: 200,
                     formatter: function(cell) {
                         const row = cell.getRow().getData();

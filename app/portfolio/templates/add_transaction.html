@@ -744,7 +744,7 @@
         const plan = note.plan;
         if (type === 'SELL') {
             q('[data-bpn-head]').textContent = note.sell;
-            q('[data-bpn-stop]').href = '{{ url_for('portfolio.checkpoint_reminders') }}?edit_plan=' + companyId + '#cp-card-' + companyId;
+            q('[data-bpn-stop]').href = '{{ url_for('portfolio.checkpoint_reminders') }}?tab=positions&edit_plan=' + companyId + '#cp-card-' + companyId;
             q('[data-bpn-sell-actions]').hidden = false;
             return;
         }

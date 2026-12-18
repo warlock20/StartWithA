@@ -4,7 +4,7 @@
      data-price="{{ sizing.price if sizing.price is not none else '' }}"
      data-price-url="{{ sizing.price_url or '' }}"
      data-portfolio="{{ sizing.portfolio_value }}"
-     data-base-symbol="{{ sizing.base_symbol }}" data-symbol="{{ sizing.currency_symbol }}"
+     data-base-symbol="{{ sizing.base_symbol }}" data-symbol="{{ sizing.currency_symbol }}" data-currency="{{ sizing.currency }}"
      data-max="{{ sizing.max_tranches }}" data-rows="{{ sizing.rows|tojson|forceescape }}">
     <div class="bp-head">How much, and at what price</div>
 
@@ -27,7 +27,7 @@
         <div class="bp-tr bp-th" role="row">
             <span role="columnheader">#</span>
             <span role="columnheader">Amount ({{ sizing.base_symbol }})</span>
-            <span role="columnheader">Max price ({{ sizing.currency_symbol }})</span>
+            <span role="columnheader">Max price (<span data-bp-cur>{{ sizing.currency_symbol }}</span>)</span>
             <span role="columnheader">Today</span>
             <span role="columnheader"><span class="visually-hidden">Remove</span></span>
         </div>

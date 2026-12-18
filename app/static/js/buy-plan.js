@@ -137,6 +137,14 @@
             fetch(el.dataset.priceUrl, { headers: { 'Accept': 'application/json' }, credentials: 'same-origin' })
                 .then(function (r) { return r.ok ? r.json() : null; })
                 .then(function (m) {
+                    if (m && m.currency && m.currency !== el.dataset.currency) {
+                        // The quote's own currency beats the guess from the ticker: limits are in it
+                        el.dataset.fetchedCurrency = m.currency;
+                        symbol = m.currency + ' ';
+                        el.querySelectorAll('[data-bp-cur]').forEach(function (c) { c.textContent = m.currency; });
+                    } else if (m && m.currency) {
+                        el.dataset.fetchedCurrency = m.currency;
+                    }
                     if (m && typeof m.price === 'number') {
                         state.price = m.price;
                         $('[data-bp-price]').textContent = symbol + m.price.toFixed(2);
@@ -147,10 +155,17 @@
         }
     }
 
+    function isEmpty(el) {
+        var pctMode = !el.querySelector('[data-bp-pct-wrap]').hidden;
+        var field = el.querySelector(pctMode ? '[data-bp-pct]' : '[data-bp-target]');
+        return !String(field.value || '').trim();
+    }
+
     function payload(el) {
         var $ = function (sel) { return el.querySelector(sel); };
         var pctMode = !$('[data-bp-pct-wrap]').hidden;
         var out = { review_on: $('[data-bp-review]').value, tranches: [] };
+        if (el.dataset.fetchedCurrency) { out.limit_currency = el.dataset.fetchedCurrency; }
         if (pctMode) { out.target_pct = clean($('[data-bp-pct]').value); }
         else { out.target = clean($('[data-bp-target]').value); }
         if (!(out.target || out.target_pct)) { throw new Error('Enter the target.'); }
@@ -170,6 +185,6 @@
         return out;
     }
 
-    window.BuyPlan = { init: init, payload: payload, num: num, clean: clean };
+    window.BuyPlan = { init: init, payload: payload, isEmpty: isEmpty, num: num, clean: clean };
     document.querySelectorAll('[data-bp-sizing]').forEach(init);
 })();

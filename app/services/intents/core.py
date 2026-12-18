@@ -41,6 +41,9 @@ from app.utils.time_utils import add_days, date, datetime, naive_utc, parse_date
 # A filled intent can re-open (its filling trade was deleted) for this many days after it closed.
 REOPEN_DAYS = 30
 MAX_PRICE = Decimal('10000000000')  # fits Numeric(14, 4)
+# Buy plan limits are stored in full units (a market cap of 50 billion is 50000000000) in Numeric(24, 4);
+# this leaves room for the split factor a price limit is stored with.
+MAX_LIMIT = Decimal('1000000000000000000')
 
 ALREADY_PENDING_MESSAGE = 'A sell decision is already pending. Change it instead.'
 
@@ -200,12 +203,15 @@ def parse_decimal(value, label: str, required: bool = False) -> Optional[Decimal
     return number
 
 
-def parse_money(value, label: str, places: int = 4, required: bool = False) -> Optional[Decimal]:
+def parse_money(value, label: str, places: int = 4, required: bool = False,
+                maximum: Decimal = MAX_PRICE) -> Optional[Decimal]:
     number = parse_decimal(value, label, required=required)
     if number is None:
         return None
-    if number <= 0 or number >= MAX_PRICE:
+    if number <= 0:
         raise IntentError(f'The {label} must be above 0.')
+    if number >= maximum:
+        raise IntentError(f'The {label} is too large.')
     if number.as_tuple().exponent < -places:
         raise IntentError(f'The {label} can have at most {places} decimal places.')
     return number

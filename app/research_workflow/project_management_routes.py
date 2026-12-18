@@ -33,6 +33,7 @@ from app.utils.time_utils import now_utc
 from app.utils.auth_utils import owned_or_404
 from app.services.too_hard_service import TooHardBasketService, overall_filter_rate
 from app.services.research_priority import ResearchPriorityService
+from app.features import user_has_feature
 from app.services.intents import buy as buy_intents
 from app.services.watchlist_targets import active_hits, alert_item, near_target_pct, target_status
 
@@ -202,6 +203,7 @@ def my_projects():
             'progress': wp.progress_percentage if wp and wp.status == 'active' else None,
             'company_url': url_for('companies.company_detail', company_id=c.id),
             'project_url': url_for('research_workflow.project_dashboard', project_id=wp.id) if wp else None,
+            'project_id': wp.id if wp else None,
             **target_fields(wp),
         })
 
@@ -221,14 +223,19 @@ def my_projects():
                     'progress': p.progress_percentage if p.status == 'active' else None,
                     'company_url': url_for('companies.company_detail', company_id=c.id),
                     'project_url': url_for('research_workflow.project_dashboard', project_id=p.id),
+                    'project_id': p.id,
                     **target_fields(p),
                 })
 
     # Buy plan column: a target with an amount is a plan; a target alone offers to add one.
-    plan_cells = buy_intents.watchlist_cells(current_user.id, [r['company_id'] for r in watchlist_data],
-                                             now_utc().date())
+    plan_cells = (buy_intents.watchlist_cells(current_user.id, [r['company_id'] for r in watchlist_data],
+                                              now_utc().date())
+                  if user_has_feature(current_user, 'portfolio_intelligence') else {})
     for row in watchlist_data:
         cell = plan_cells.get(row['company_id'])
+        if cell is not None and cell['buy_plan_project_id'] != row['project_id']:
+            # A plan from Decide to add or another project: the target modal must not offer to replace it
+            cell = dict(cell, buy_plan_amount=None)
         if cell is None:
             cell = {'buy_plan_state': 'target_only' if row['target_state'] in ('hit', 'near', 'far', 'unchecked')
                     else 'none', 'buy_plan_text': '', 'buy_plan_amount': None}

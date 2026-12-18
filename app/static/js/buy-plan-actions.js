@@ -145,10 +145,32 @@
         }
     });
 
-    // ?edit_plan=<company id> (from Needs action) opens that card's Edit plan form
+    // ?edit_plan=<company id> (Needs action, the company page, add transaction) opens that card's
+    // Edit plan form: on the Positions tab, and with the healthy cards shown if the card is among them
+    function reveal(form) {
+        var pane = form.closest('.tab-pane');
+        if (pane && !pane.classList.contains('active')) {
+            var tab = document.querySelector('[data-bs-target="#' + pane.id + '"]');
+            if (tab && window.bootstrap && window.bootstrap.Tab) {
+                window.bootstrap.Tab.getOrCreateInstance(tab).show();
+            } else {
+                document.querySelectorAll('.tab-pane.active').forEach(function (p) { p.classList.remove('show', 'active'); });
+                pane.classList.add('show', 'active');
+            }
+        }
+        var healthy = form.closest('#cp-healthy-cards');
+        if (healthy && healthy.hidden) {
+            var toggle = document.querySelector('.cp-healthy-toggle[aria-controls="cp-healthy-cards"]');
+            if (toggle) { toggle.click(); } else { healthy.hidden = false; }
+        }
+    }
     var wanted = new URLSearchParams(window.location.search).get('edit_plan');
     if (wanted) {
         var target = document.getElementById('bp-edit-' + wanted);
-        if (target) { open(target); target.scrollIntoView({ block: 'center' }); }
+        if (target) {
+            reveal(target);
+            open(target);
+            target.scrollIntoView({ block: 'center' });
+        }
     }
 })();

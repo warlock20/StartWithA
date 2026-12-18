@@ -133,10 +133,12 @@ def apply_fetch(intent: BuyIntent, metrics: Optional[dict], now: datetime) -> st
         episode = episodes.get(tranche.id)
         if value <= limit:
             if episode is None:
-                db.session.add(BuyZoneEpisode(
+                new = BuyZoneEpisode(
                     user_id=intent.user_id, company_id=intent.company_id, intent_id=intent.id,
                     tranche_id=tranche.id, opened_at=when, limit_value=limit, value_at_open=value,
-                    best_value=value, last_value=value, response=PENDING))
+                    best_value=value, last_value=value, response=PENDING)
+                _carry_not_now(new, tranche.id, value, when)
+                db.session.add(new)
                 if tranche.status == WAITING:
                     tranche.status = IN_ZONE
                 opened = True
@@ -160,16 +162,35 @@ def apply_fetch(intent: BuyIntent, metrics: Optional[dict], now: datetime) -> st
     return 'opened' if opened else 'checked'
 
 
+def _carry_not_now(new: BuyZoneEpisode, tranche_id: int, value: Decimal, when: datetime) -> None:
+    """A Not now still holds in a new episode after a part purchase closed the last one: asked again
+    only REASK_PCT below the close it was said at, as within one episode."""
+    last = (BuyZoneEpisode.query.filter(BuyZoneEpisode.tranche_id == tranche_id,
+                                        BuyZoneEpisode.closed_at.isnot(None))
+            .order_by(BuyZoneEpisode.closed_at.desc(), BuyZoneEpisode.id.desc()).first())
+    if (last is None or last.close_reason != 'bought' or last.not_now_value is None
+            or value < Decimal(str(last.not_now_value)) * (1 - REASK_PCT / 100)):
+        return
+    new.response = NOT_NOW
+    new.responded_at = when
+    new.not_now_value = last.not_now_value
+    new.not_now_entry_id = last.not_now_entry_id
+
+
 # Resolve
 
-def resolve(user_id: int, now: datetime) -> bool:
-    """Bought and ignored, from the transactions and the clock; closes episodes of closed plans."""
+def resolve(user_id: int, now: datetime, bought_on: dict) -> bool:
+    """Bought and ignored, from the purchases and the clock; closes episodes of closed plans.
+
+    bought_on: {tranche id: dates of the purchases poured into that tranche} (intents.buy.resolve).
+    Only a purchase into the episode's own tranche, on or after the day it opened, answers it: a
+    top-up of another tranche leaves a Not now or an ignored alert as it is.
+    """
     episodes = BuyZoneEpisode.query.filter(BuyZoneEpisode.user_id == user_id,
                                            BuyZoneEpisode.closed_at.is_(None)).all()
     if not episodes:
         return False
     intents = {i.id: i for i in BuyIntent.query.filter(BuyIntent.id.in_({e.intent_id for e in episodes}))}
-    buys = transactions_for(user_id, {e.company_id for e in episodes}, ('BUY',))
     tranches = {t.id: t for t in IntentTranche.query.filter(IntentTranche.id.in_({e.tranche_id for e in episodes}))}
     when = naive_utc(now)
     changed = False
@@ -177,8 +198,7 @@ def resolve(user_id: int, now: datetime) -> bool:
         intent = intents.get(episode.intent_id)
         tranche = tranches.get(episode.tranche_id)
         opened_on = episode.opened_at.date()
-        bought = intent is not None and any(
-            b.date >= opened_on and b.date >= intent.decided_on for b in buys.get(episode.company_id, []))
+        bought = intent is not None and any(day >= opened_on for day in bought_on.get(episode.tranche_id, []))
         if bought:
             episode.response = BOUGHT
             episode.responded_at = when

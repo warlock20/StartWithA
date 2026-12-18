@@ -27,6 +27,7 @@ from app.models.portfolio import ExchangeRate, PortfolioPosition, Transaction, u
 from app.services.currency_service import CurrencyService
 from app.services.intents import buy, core
 from app.services.intents import sell as sell_intents
+from app.research_workflow.session_routes import _apply_screening_kill
 from app.services.intents.core import IntentError
 from app.utils.time_utils import now_utc
 from conftest import _make_company, _make_project, _make_user
@@ -464,7 +465,7 @@ def test_research_watchlist_with_an_amount_waits_at_the_target(investor):
     intent = buy.on_research_decision(project, None, {'watch_amount': '7500'}, NOW)
     assert [(r.amount_base, r.limit_value) for r in _rows(intent)] == [(Decimal('7500.00'), Decimal('7.9000'))]
     assert buy.on_research_decision(project, 'watchlist', {'watch_amount': '7500'}, NOW) is intent
-    buy.on_research_decision(project, 'watchlist', {}, NOW)  # amount taken away
+    buy.on_research_decision(project, 'watchlist', {'watch_amount': ''}, NOW)  # amount taken away
     assert intent.status == 'cancelled'
 
 
@@ -484,3 +485,107 @@ def test_core_resolve_runs_both_sides(investor):
     assert core.resolve(user.id, NOW) is True
     assert intent.status == 'filled'
     assert BuyIntent.query.count() == 1 and SellIntent.query.count() == 0
+
+
+# Review fixes (PR 482)
+
+def _watch_plan(user, company, amount='5000'):
+    project = _make_project(user.id, company.id)
+    project.decision = 'watchlist'
+    project.watch_target_metric, project.watch_target_value, project.watch_target_currency = \
+        'price', Decimal('7.90'), 'EUR'
+    intent = buy.on_research_decision(project, None, {'watch_amount': amount}, NOW)
+    return project, intent
+
+
+def test_resaving_watchlist_without_the_amount_field_keeps_the_plan(investor):
+    user, company = investor
+    project, intent = _watch_plan(user, company)
+    assert buy.on_research_decision(project, 'watchlist', {'decision': 'watchlist'}, NOW) is intent
+    assert intent.status == 'open'
+
+
+def test_moving_to_watchlist_from_invest_without_an_amount_closes_this_projects_plan(investor):
+    user, company = investor
+    project = _make_project(user.id, company.id)
+    project.decision = 'invest'
+    intent = buy.on_research_decision(project, None, _plan(), NOW)
+    project.decision = 'watchlist'
+    buy.on_research_decision(project, 'invest', {}, NOW)
+    assert intent.status == 'cancelled'
+
+
+def test_market_cap_limits_above_ten_billion(investor):
+    user, company = investor
+    intent = buy.create(user.id, company.id, _plan('7500', [{'amount': '7500', 'limit': '50000000000'}],
+                                                   limit_metric='market_cap'), NOW)
+    tranche = _rows(intent)[0]
+    assert tranche.limit_value == Decimal('50000000000.0000')
+    buy.edit_plan(user.id, intent.id, {'tranches': [{'id': tranche.id, 'amount': '8000',
+                                                      'limit': buy.edit_context(user.id, intent, TODAY)['rows'][0]['limit']}]}, NOW)
+    assert tranche.amount_base == Decimal('8000.00')
+    assert IntentTrancheChange.query.filter_by(intent_id=intent.id, field='limit').count() == 0
+    with pytest.raises(IntentError, match='too large'):
+        buy.create(user.id, _make_company(user.id, ticker='BIG.DE').id,
+                   _plan('7500', [{'amount': '7500', 'limit': '1' + '0' * 19}], limit_metric='market_cap'), NOW)
+
+
+def test_saving_edit_plan_leaves_a_split_adjusted_limit_alone(investor):
+    user, company = investor
+    intent = buy.create(user.id, company.id, _plan('15000', [{'amount': '7500', 'limit': '100'},
+                                                             {'amount': '7500', 'limit': '90'}],
+                                                   decided_on=DECIDED.isoformat()), NOW)
+    _txn(user.id, company.id, 'SPLIT', DECIDED + timedelta(days=1), 0, 3)
+    t1, t2 = _rows(intent)
+    db.session.add(BuyZoneEpisode(user_id=user.id, company_id=company.id, intent_id=intent.id, tranche_id=t1.id,
+                                  opened_at=NOW, limit_value=Decimal('33.3333'), value_at_open=Decimal('33'),
+                                  best_value=Decimal('33'), last_value=Decimal('33'), response='pending'))
+    db.session.flush()
+    rows = buy.edit_context(user.id, intent, TODAY)['rows']
+    assert rows[0]['limit'] == '33.3333'
+    buy.edit_plan(user.id, intent.id, {'tranches': [{'id': t1.id, 'amount': '7500', 'limit': rows[0]['limit']},
+                                                    {'id': t2.id, 'amount': '8000', 'limit': rows[1]['limit']}]}, NOW)
+    assert t1.limit_value == Decimal('100.0000')
+    assert BuyZoneEpisode.query.one().closed_at is None
+    assert [c.field for c in IntentTrancheChange.query.filter_by(intent_id=intent.id)] == ['amount']
+
+
+def test_research_never_replaces_a_plan_it_did_not_make(investor):
+    user, company = investor
+    manual = buy.create(user.id, company.id, _plan(), NOW)
+    project = _make_project(user.id, company.id)
+    project.decision = 'invest'
+    with pytest.raises(IntentError, match='already live'):
+        buy.on_research_decision(project, None, _plan(), NOW)
+    project.decision = 'watchlist'
+    project.watch_target_metric, project.watch_target_value, project.watch_target_currency = \
+        'price', Decimal('7.90'), 'EUR'
+    with pytest.raises(IntentError, match='already live'):
+        buy.on_research_decision(project, 'watchlist', {'watch_amount': '5000'}, NOW)
+    buy.on_research_decision(project, 'watchlist', {'watch_amount': ''}, NOW)  # empty: not this project's
+    assert manual.status == 'open'
+
+
+def test_limit_currency_is_the_trading_currency(investor):
+    user, company = investor
+    adr = _make_company(user.id, name='Formosa Chips', ticker='TSM')
+    adr.reporting_currency = 'TWD'
+    assert buy.create(user.id, adr.id, _plan(), NOW).price_currency == 'USD'
+    fetched = _make_company(user.id, name='Somewhere', ticker='XYZ.QQ')
+    intent = buy.create(user.id, fetched.id, _plan(limit_currency='chf'), NOW)
+    assert intent.price_currency == 'CHF'
+
+
+def test_without_the_feature_research_only_closes_plans(investor):
+    user, company = investor
+    project = _make_project(user.id, company.id)
+    project.decision = 'invest'
+    assert buy.on_research_decision(project, None, _plan(), NOW, can_create=False) is None
+    assert BuyIntent.query.count() == 0
+
+
+def test_a_failed_screening_closes_the_plan(investor):
+    user, company = investor
+    project, intent = _watch_plan(user, company)
+    _apply_screening_kill(project, 'Debt covenant breach')
+    assert intent.status == 'cancelled'

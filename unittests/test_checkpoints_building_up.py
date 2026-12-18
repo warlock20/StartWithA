@@ -183,7 +183,7 @@ def test_summary_page_shows_the_sizing_step(pro):
     project = _make_project(uid, cid)
     db.session.commit()
     html = client.get(f'/research/workflow/projects/{project.id}/summary').get_data(as_text=True)
-    assert 'id="summaryBuyPlan"' in html and 'Saving creates your buy plan' in html
+    assert 'id="summaryBuyPlan"' in html and 'saving creates your buy plan' in html
 
 
 def _watch_project(uid, cid):
@@ -246,3 +246,35 @@ def test_add_transaction_carries_the_plan(pro):
     assert 'id="buy-plan-note"' in html
     assert '"tolerance_pct": 1.0' in html
     assert 'You are building HLG.DE' in html
+
+
+
+def test_needs_action_edit_plan_opens_the_positions_tab(pro):
+    client, uid, cid = pro
+    _create(client, cid, review_on=TODAY.isoformat())
+    html = client.get('/portfolio/checkpoints?tab=action').get_data(as_text=True)
+    assert f'/portfolio/checkpoints?tab=positions&amp;edit_plan={cid}#cp-card-{cid}' in html
+
+
+def test_summary_page_offers_no_new_plan_once_its_own_has_closed(pro):
+    client, uid, cid = pro
+    project = _make_project(uid, cid)
+    project.decision = 'invest'
+    db.session.commit()
+    intent = buy.on_research_decision(project, None, dict(PLAN), NOW)
+    buy.cancel(uid, intent.id, 'Changed my mind', NOW)
+    db.session.commit()
+    html = client.get(f'/research/workflow/projects/{project.id}/summary').get_data(as_text=True)
+    assert 'id="summaryBuyPlan"' not in html
+    assert 'The buy plan from this research was cancelled' in html
+
+
+def test_core_users_get_no_plan_screens(pro):
+    client, uid, cid = pro
+    _create(client, cid)
+    db.session.get(User, uid).subscription_tier = 'free'
+    db.session.commit()
+    project = _make_project(uid, cid)
+    db.session.commit()
+    assert 'id="summaryBuyPlan"' not in client.get(f'/research/workflow/projects/{project.id}/summary').get_data(as_text=True)
+    assert 'id="buy-plan"' not in client.get(f'/companies/{cid}').get_data(as_text=True)
