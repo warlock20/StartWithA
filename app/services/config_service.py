@@ -500,7 +500,6 @@ class ConfigKeys:
     """Constants for config keys to avoid typos."""
     
     # Research Quality
-    MIN_TIME_MINUTES = 'min_time_minutes'
     MIN_QUESTIONS_PCT = 'min_questions_pct'
     GOOD_ANSWER_LENGTH = 'good_answer_length'
     IDEAL_DOCUMENTS = 'ideal_documents'

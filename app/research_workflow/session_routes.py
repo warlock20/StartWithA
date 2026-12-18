@@ -53,6 +53,21 @@ def finalize_session(session, notes=None, results=None):
     session.status = 'completed'
 
 
+def close_open_step_sessions(project, step_index):
+    """End a step's open work sessions without crediting their time.
+
+    Checklist steps open a session in execute_step, then the work happens on
+    the checklist pages, often across days. Start-to-finish wall time is not
+    research time, so the session gets an end time but no duration. Left open,
+    it would count as active time on the project dashboard forever.
+    """
+    open_sessions = WorkSession.query.filter_by(
+        project_id=project.id, step_index=step_index, end_time=None
+    ).all()
+    for session in open_sessions:
+        session.end_time = now_utc()
+
+
 def update_project_time(project, step_index, duration_minutes):
     """Accumulate session duration into project time tracking fields."""
     if not duration_minutes:

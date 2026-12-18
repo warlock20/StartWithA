@@ -185,7 +185,6 @@ class UserInvestmentProfile(db.Model):
 # ============================================
 """
 CATEGORY: research_quality
-- min_time_minutes: Minimum research time for "good" score
 - min_questions_pct: Minimum % of questions to answer
 - good_answer_length: Character count for quality answers
 - ideal_documents: Number of documents for thorough research
