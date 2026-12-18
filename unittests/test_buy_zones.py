@@ -203,6 +203,17 @@ def _buy(user, company, amount_eur, price, on=None):
     db.session.flush()
 
 
+def test_a_purchase_into_an_earlier_tranche_answers_a_pending_alert(plan):
+    """Tranches fill in order: a purchase made for tranche 2's zone lands in the at-market tranche 1."""
+    user, company, intent = plan
+    _check({'HLG.DE': _metrics(8.4)})
+    _buy(user, company, '4200', '8.40')  # all of it into tranche 1, none reaches tranche 2
+    buy.resolve(user.id, NOW)
+    episode = BuyZoneEpisode.query.one()
+    assert episode.response == 'bought' and episode.close_reason == 'bought'
+    assert buy_zones.alerting(user.id) == []
+
+
 def test_a_top_up_of_another_tranche_does_not_answer_the_alert(plan):
     user, company, intent = plan
     _check({'HLG.DE': _metrics(8.4)})

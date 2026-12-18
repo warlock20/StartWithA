@@ -374,6 +374,7 @@ def resolve(user_id: int, now: datetime) -> bool:
                .order_by(BuyIntent.id).all())
     changed = False
     bought_on = {}  # tranche id -> the dates of the purchases poured into it
+    plan_bought_on = {}  # intent id -> the dates of all the plan's counted purchases
     if intents:
         tranches, transactions, episodes, open_eps = _context(user_id, intents)
         base, tolerance = _base_currency(user_id), tolerance_pct(user_id)
@@ -385,13 +386,14 @@ def resolve(user_id: int, now: datetime) -> bool:
                               tolerance, now)
             for tranche_id, parts in result.parts.items():
                 bought_on[tranche_id] = [part.txn.date for part in parts]
+            plan_bought_on[intent.id] = [t.date for t in counted_buys(intent, transactions.get(intent.company_id, []))]
             db.session.flush()
             after = (intent.status, intent.filled_pct, intent.closed_at,
                      [(t.status, Decimal(str(t.filled_base)), Decimal(str(t.within_plan_base))) for t in rows])
             before = (before[0], before[1], before[2],
                       [(s, Decimal(str(f)), Decimal(str(w))) for s, f, w in before[3]])
             changed = changed or before != after
-    return buy_zones.resolve(user_id, now, bought_on) or changed
+    return buy_zones.resolve(user_id, now, bought_on, plan_bought_on) or changed
 
 
 # Actions
