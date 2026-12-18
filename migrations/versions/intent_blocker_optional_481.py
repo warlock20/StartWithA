@@ -16,7 +16,7 @@
 
 """Trade intents: the blocker is optional
 
-Revision ID: trade_intent_blocker_optional_481
+Revision ID: intent_blocker_optional_481
 Revises: trade_intent_480
 Create Date: 2026-12-18
 
@@ -27,7 +27,7 @@ from alembic import op
 import sqlalchemy as sa
 
 # revision identifiers, used by Alembic.
-revision = 'trade_intent_blocker_optional_481'
+revision = 'intent_blocker_optional_481'
 down_revision = 'trade_intent_480'
 branch_labels = None
 depends_on = None

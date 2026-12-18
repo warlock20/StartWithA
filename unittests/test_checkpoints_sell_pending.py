@@ -70,8 +70,7 @@ def _post(client, url, body):
 
 
 def _decide(client, company_id, **kw):
-    body = {'company_id': company_id, 'full_exit': True, 'reason_kind': 'valuation',
-            'blocker': 'illiquid', 'blocker_note': 'About 300 shares trade on a normal day'}
+    body = {'company_id': company_id, 'full_exit': True, 'reason_kind': 'valuation'}
     body.update(kw)
     return _post(client, '/portfolio/sell-intents', body)
 
@@ -90,13 +89,14 @@ def test_decide_change_still_selling_and_cancel(pro):
     assert response.status_code == 200, response.get_json()
     intent_id = response.get_json()['data']['intent_id']
 
-    response = _post(client, f'/portfolio/sell-intents/{intent_id}/still-selling', {'blocker': 'halted'})
+    later = TODAY + timedelta(days=5)
+    response = _post(client, f'/portfolio/sell-intents/{intent_id}/still-selling', {'review_on': later.isoformat()})
     assert response.status_code == 200
     db.session.expire_all()
-    assert db.session.get(SellIntent, intent_id).blocker == 'halted'
+    assert db.session.get(SellIntent, intent_id).review_on == later
 
     response = _post(client, f'/portfolio/sell-intents/{intent_id}/change',
-                     {'full_exit': False, 'target_pct': 40, 'reason_kind': 'valuation', 'blocker': 'illiquid',
+                     {'full_exit': False, 'target_pct': 40, 'reason_kind': 'valuation',
                       'change_reason': 'Price recovered'})
     assert response.status_code == 200, response.get_json()
     new_id = response.get_json()['data']['intent_id']
@@ -122,7 +122,7 @@ def test_someone_elses_intent_is_not_found(pro):
     intent = db.session.get(SellIntent, intent_id)
     intent.user_id = other.id
     db.session.commit()
-    for path, body in (('change', {'reason_kind': 'valuation', 'blocker': 'illiquid'}),
+    for path, body in (('change', {'reason_kind': 'valuation'}),
                        ('cancel', {'reason': 'x'}), ('still-selling', {}), ('keep-trim', {})):
         assert _post(client, f'/portfolio/sell-intents/{intent_id}/{path}', body).status_code == 404
 
@@ -173,7 +173,8 @@ def test_card_shows_sell_pending_and_drops_the_coverage_nags(pro):
     assert '€17,280.00' in html
     assert '€12.40' in html and '€11.52' in html and '€11.00' in html
     assert '−7.1%' in html
-    assert 'Blocker:</span> Illiquid: few or no buyers. About 300 shares trade on a normal day' in html
+    assert 'Blocker:' not in html
+    assert 'What is stopping the sale' not in html
     # The metric counts it
     assert re.search(r'Sell pending</div>\s*<div class="portfolio-metric-value">1</div>\s*'
                      r'<div class="portfolio-metric-subtext">€17,280.00 still to sell', html)
@@ -204,7 +205,7 @@ def test_a_passed_review_date_adds_a_sell_review_item(pro):
     assert f'/portfolio/sell-intents/{intent_id}/cancel' in html
 
 
-def test_triggered_exit_rule_offers_cant_sell_yet(pro):
+def test_triggered_exit_rule_offers_decide_to_sell(pro):
     client, uid, cid = pro
     rule = JournalEntry(user_id=uid, company_id=cid, entry_type=MUST_EXIT,
                         title='Order backlog falls two quarters in a row', content='Order backlog falls')
@@ -220,12 +221,17 @@ def test_triggered_exit_rule_offers_cant_sell_yet(pro):
     db.session.commit()
 
     html = _page(client, 'action')
-    assert 'Can’t sell yet' in html
+    lane = html[html.index('data-kind="exit_triggered"'):]
+    lane = lane[:lane.index('</li>')]
+    # Decide to sell and Hold anyway; the sale itself is recorded later on the transaction page
+    assert '>Decide to sell</button>' in lane
+    assert '>Hold anyway</button>' in lane
+    assert 'Can’t sell yet' not in html
+    assert 'type=SELL' not in lane
     assert f'value="exit_rule:{rule.id}" selected' in html
 
     _decide(client, cid, reason_kind='exit_rule', rule_id=rule.id)
     html = _page(client, 'action')
-    assert 'Can’t sell yet' not in html
     assert 'data-kind="exit_triggered"' not in html  # selling is quiet
     positions = _page(client)
     assert 'cp-rule--selling">Sell pending' in positions

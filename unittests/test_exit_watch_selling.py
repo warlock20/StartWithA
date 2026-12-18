@@ -70,7 +70,7 @@ def triggered(app_context):
 
 
 def _decide(user, company, **kw):
-    data = {'full_exit': True, 'reason_kind': 'exit_rule', 'blocker': 'illiquid'}
+    data = {'full_exit': True, 'reason_kind': 'exit_rule'}
     data.update(kw)
     return sell_intents.create(user.id, company.id, data, NOW)
 
