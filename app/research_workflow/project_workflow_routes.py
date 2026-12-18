@@ -62,6 +62,8 @@ from app.services.financial_data import FinancialDataService
 from app.services.watchlist_targets import (
     clear_target, format_watch_value, parse_target_value, set_target,
 )
+from app.services.intents import buy as buy_intents
+from app.services.intents.core import IntentError
 from app.services.research_reopen_service import ReopenNotAllowed, ResearchReopenService
 from sqlalchemy.orm.attributes import flag_modified
 import json
@@ -660,6 +662,7 @@ def mark_too_hard(project_id):
             if project.company and not project.company.sector_id:
                 project.company.sector_id = sector.id
 
+        buy_intents.on_research_decision(project, None, {}, now_utc())  # a pass closes any buy plan
         db.session.commit()
 
         log_research_activity(
@@ -1125,6 +1128,15 @@ def move_to_watchlist(project_id):
                 source='research_workflow',
             ))
 
+        try:
+            plan = buy_intents.on_research_decision(project, None, request.form.to_dict(), now_utc())
+        except IntentError as e:
+            db.session.rollback()
+            if request.headers.get('Content-Type') == 'application/json':
+                return json_error(str(e))
+            flash(str(e), 'error')
+            return redirect(url_for('research_workflow.project_dashboard', project_id=project.id))
+
         db.session.commit()
 
         log_research_activity(
@@ -1141,6 +1153,8 @@ def move_to_watchlist(project_id):
 
         company_name = project.company.name if project.company else project.project_name
         flash(f'{company_name} moved to watchlist. You can continue research or revisit later.', 'info')
+        if plan is not None:
+            flash('Buy plan saved: it waits for your target.', 'info')
         if watch_reason == 'valuation_too_high' and not ticker:
             flash('Add a ticker to set a valuation target', 'info')
         return redirect(url_for('research_workflow.my_projects'))
@@ -1180,6 +1194,7 @@ def set_watch_target(project_id):
 
     if request.form.get('clear') == '1' and not request.form.get('target_value', '').strip():
         clear_target(project)
+        buy_intents.on_watch_target_changed(project, now_utc())
         db.session.commit()
         flash('Target removed', 'info')
         return redirect(url_for('research_workflow.my_projects'))
@@ -1194,6 +1209,15 @@ def set_watch_target(project_id):
     except ValueError:
         flash('Enter a target above 0', 'error')
         return redirect(url_for('research_workflow.my_projects'))
+    if 'watch_amount' in request.form:  # the modal's "If it gets there, I'll buy" field
+        try:
+            buy_intents.on_research_decision(project, 'watchlist', request.form.to_dict(), now_utc())
+        except IntentError as e:
+            db.session.rollback()
+            flash(str(e), 'error')
+            return redirect(url_for('research_workflow.my_projects'))
+    else:
+        buy_intents.on_watch_target_changed(project, now_utc())
     db.session.commit()
     flash('Target saved', 'info')
     return redirect(url_for('research_workflow.my_projects'))
@@ -1231,6 +1255,7 @@ def remove_from_watchlist(project_id):
         project.watch_notes = None
         clear_target(project)
         project.last_worked_at = now_utc()
+        buy_intents.on_research_closed(project, 'Removed from the watchlist', now_utc())
 
         db.session.commit()
 

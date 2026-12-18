@@ -1,0 +1,20 @@
+{# Decide to add: why, and the sizing step. Needs form_id and `sizing` (intents.buy.sizing_context). #}
+<form class="bp-form bp-add-form" id="{{ form_id }}" data-bp-create data-url="{{ url_for('portfolio.create_buy_intent') }}"
+      data-company-id="{{ sizing.company_id }}" hidden>
+    <h4 class="cp-sell-form-title">Decide to add to {{ sizing.ticker }}</h4>
+    <div class="cp-field-grid">
+        <label class="cp-field">Why
+            <select name="reason_kind">
+                {% for value, label in sizing.reasons %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+            </select>
+        </label>
+        <label class="cp-field">Note (required for Other)
+            <textarea name="reason_note" rows="2" maxlength="2000"></textarea>
+        </label>
+    </div>
+    {% include 'buy_plan/_sizing.html' %}
+    <div class="cp-hold-buttons">
+        <button type="button" class="action-btn" data-bp-close>Cancel</button>
+        <button type="submit" class="action-btn primary">Save plan</button>
+    </div>
+</form>

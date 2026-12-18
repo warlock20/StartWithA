@@ -38,6 +38,8 @@ from app.utils.auth_utils import owned_or_404
 from app.services.export_service import resolve_checklist_id
 from app.services.research_quality import calculate_research_quality
 from app.services.findings import finding_entries
+from app.services.intents import buy as buy_intents
+from app.services.intents.core import IntentError
 from app.services.watchlist_targets import clear_target
 
 
@@ -115,7 +117,20 @@ def project_summary(project_id):
     findings = (finding_entries(project.user_id, project.company_id)
                 if project.company_id else [])
 
+    buy_plan = None
+    if project.company_id:
+        today = now_utc().date()
+        live = buy_intents.live_for(current_user.id, [project.company_id]).get(project.company_id)
+        buy_plan = {
+            'live_summary': buy_intents.company_summary(current_user.id, project.company_id) if live else None,
+            'sizing': buy_intents.sizing_context(
+                current_user.id, project.company_id, today, 'summaryBuyPlan',
+                price_url=url_for('research_workflow.watch_metrics', project_id=project.id)
+                if project.company and project.company.ticker_symbol else None),
+        }
+
     return render_template('project_summary.html',
+                          buy_plan=buy_plan,
                           title=f"Summary: {project.subject_display_name}",
                           project=project,
                           findings=findings,
@@ -203,6 +218,15 @@ def save_project_decision(project_id):
                 source='research_workflow',
             ))
 
+        try:
+            plan = buy_intents.on_research_decision(project, previous[0], request.form.to_dict(), now_utc())
+        except IntentError as e:
+            db.session.rollback()
+            if request.headers.get('Content-Type') == 'application/x-www-form-urlencoded':
+                return json_error(str(e))
+            flash(str(e), 'error')
+            return redirect(url_for('research_workflow.project_summary', project_id=project_id))
+
         db.session.commit()
 
         # AJAX response
@@ -216,6 +240,8 @@ def save_project_decision(project_id):
         # Traditional form submission - redirect with flash
         if decision == 'invest':
             flash(f'Decision recorded: Investing in {project.subject_display_name}! 🎯', 'success')
+            if plan is not None:
+                flash('Buy plan saved. Record each purchase as you make it.', 'info')
             if project.company_id:
                 flash('Add a transaction to start tracking your investment.', 'info')
                 return redirect(url_for('portfolio.add_transaction', company_id=project.company_id))

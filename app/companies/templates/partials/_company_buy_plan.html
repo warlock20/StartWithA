@@ -1,0 +1,36 @@
+{# The live buy plan on the company page. Held: one line, changed on the Checkpoints card.
+   Not held: the plan, edited here (no Checkpoints card exists before the first purchase). Needs `buy_plan`. #}
+{% set bu = buy_plan.view %}
+<div class="unified-card bp-company" id="buy-plan">
+    <div class="unified-card-label">{{ 'Held · building up' if buy_plan.held else 'Buy plan' }}</div>
+    <p class="bp-company-line"><strong>{{ 'Building up' if buy_plan.held else 'Buy plan' }}:</strong> {{ buy_plan.summary }}</p>
+    {% if not buy_plan.held %}
+    <ol class="bp-company-tranches">
+        {% for t in bu.tranches if t.status != 'skipped' %}
+        <li>
+            <span class="bp-seq">{{ t.seq }}</span>
+            <span>{{ t.amount_label }} {% if t.limit_today is not none %}at up to <span class="cp-mono">{{ t.limit_label }}</span>{% else %}at market{% endif %}</span>
+            <span class="cp-pill bp-pill--{{ t.pill_kind }}">{{ t.pill }}</span>
+            {% if t.detail %}<span class="bp-muted">{{ t.detail }}</span>{% endif %}
+        </li>
+        {% endfor %}
+    </ol>
+    {% endif %}
+    <div class="bp-actions">
+        <a href="{{ url_for('portfolio.add_transaction', company_id=bu.company_id, type='BUY') }}" class="action-btn primary">Record a purchase</a>
+        {% if buy_plan.held %}
+        <a href="{{ url_for('portfolio.checkpoint_reminders', _anchor='cp-card-' ~ bu.company_id) }}" class="action-btn">Change or cancel</a>
+        {% else %}
+        <button type="button" class="action-btn" data-bp-open aria-controls="bp-edit-company" aria-expanded="false">Edit plan</button>
+        <button type="button" class="cp-text-danger" data-bp-open aria-controls="bp-cancel-company" aria-expanded="false">Cancel plan</button>
+        {% endif %}
+    </div>
+    {% if not buy_plan.held %}
+    {% set edit = buy_plan.edit %}{% set form_id = 'bp-edit-company' %}
+    {% include 'buy_plan/_edit_form.html' %}
+    {% set form_id = 'bp-cancel-company' %}{% set reason_urls = [url_for('portfolio.cancel_buy_intent', intent_id=bu.intent_id)] %}
+    {% set reason_title = 'Cancel plan' %}{% set reason_submit = 'Cancel plan' %}
+    {% set reason_help = 'Why are you no longer buying? Saved to your journal. Required.' %}{% set reason_note = none %}
+    {% include 'buy_plan/_reason_form.html' %}
+    {% endif %}
+</div>

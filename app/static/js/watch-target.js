@@ -84,6 +84,7 @@
             else { drop.textContent = ((cur - t) / cur * 100).toFixed(1) + '%'; }
 
             renderImplied(t);
+            renderAmount(t);
             chips.forEach(function (chip) { chip.disabled = cur === null; });
         }
 
@@ -107,6 +108,26 @@
             box.textContent = text;
             box.classList.toggle('d-none', text === '');
         }
+
+        // "If it gets there, I'll buy": says what saving will do (only in Move to Watchlist).
+        var amount = $('[data-wt-amount]');
+        function renderAmount(t) {
+            if (!amount) { return; }
+            var hint = $('[data-wt-amount-hint]');
+            var a = parseTarget(amount.value);
+            var base = amount.parentNode.querySelector('.input-group-text').textContent;
+            if (a === null) {
+                hint.textContent = 'Without an amount this stays a plain watchlist target: checked every night, no plan.';
+                hint.classList.remove('text-success');
+                return;
+            }
+            hint.textContent = 'Creates a buy plan that waits for the ' + DEFS[state.metric].short + ': one tranche of ' +
+                base + a.toLocaleString('en-GB', { maximumFractionDigits: 2 }) +
+                (t !== null ? ' at up to ' + fmt(t) : '') +
+                '. You will see it in Needs action the night it gets there.';
+            hint.classList.add('text-success');
+        }
+        if (amount) { amount.addEventListener('input', render); }
 
         function seedTarget() {
             var cur = current();

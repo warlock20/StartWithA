@@ -37,6 +37,7 @@ from app.services.transaction_service import (
 from app.services.cash_service import CashService
 from app.services.decision_journals import current_opening_decision, inherited_thesis
 from app.services.findings import MUST_EXIT
+from app.services.intents import buy as buy_intents
 from app.services.intents import sell as sell_intents
 from app.services.corporate_action_display import row_fields as corporate_row_fields
 from app.services.outcome_tracking import bump_insights_version, safe_sync_outcomes
@@ -365,6 +366,8 @@ def _add_transaction_context():
         'company_currencies': company_currencies,
         # Live sell decisions: a note on a SELL, a warning on a BUY
         'sell_intent_notes': sell_intents.transaction_notes(current_user.id),
+        # Live buy plans: which tranche a BUY fills and whether it is within plan; a warning on a SELL
+        'buy_plan_notes': buy_intents.transaction_notes(current_user.id, now_utc().date()),
     }
 
 

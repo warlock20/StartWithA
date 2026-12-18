@@ -211,6 +211,18 @@
                     <!-- Sell pending: a note on a SELL, a warning on a BUY (filled in by JS) -->
                     <div id="sell-intent-note" class="alert mb-3" role="status" hidden></div>
                     <script type="application/json" id="sell-intent-notes">{{ sell_intent_notes | tojson }}</script>
+                    <!-- Buy plan: which tranche a BUY fills and whether it is within plan; a warning on a SELL -->
+                    <div id="buy-plan-note" class="alert mb-3 buy-plan-note" role="status" aria-live="polite" hidden>
+                        <div data-bpn-head class="fw-semibold"></div>
+                        <div data-bpn-sub class="small"></div>
+                        <div data-bpn-verdict class="mt-2 small" hidden><span class="cp-pill" data-bpn-pill></span> <span data-bpn-text></span></div>
+                        <div data-bpn-spill class="small mt-1"></div>
+                        <div data-bpn-sell-actions class="mt-2" hidden>
+                            <a href="{{ url_for('portfolio.checkpoint_reminders') }}" class="btn btn-sm btn-outline-secondary" data-bpn-stop>Stop building</a>
+                            <button type="button" class="btn btn-sm btn-link" data-bpn-dismiss>Sell anyway</button>
+                        </div>
+                    </div>
+                    <script type="application/json" id="buy-plan-notes">{{ buy_plan_notes | tojson }}</script>
 
                     <div class="row">
                         <!-- Quantity -->
@@ -704,6 +716,111 @@
         radio.addEventListener('change', updateSellIntentNote);
     });
     document.addEventListener('DOMContentLoaded', updateSellIntentNote);
+
+    // A live buy plan on the chosen company. The server judges again on save, at the trade date's rate.
+    const buyPlanNotes = JSON.parse(document.getElementById('buy-plan-notes').textContent || '{}');
+    let buyPlanDismissed = false;
+    function bpMoney(symbol, n, places) {
+        return symbol + n.toLocaleString('en-GB', { minimumFractionDigits: places, maximumFractionDigits: places });
+    }
+    function updateBuyPlanNote() {
+        const box = document.getElementById('buy-plan-note');
+        const q = sel => box.querySelector(sel);
+        const checked = document.querySelector('input[name="type"]:checked');
+        const type = checked ? checked.value : '';
+        const companyId = document.getElementById('company_id').value;
+        const note = buyPlanNotes[companyId];
+        q('[data-bpn-verdict]').hidden = true;
+        q('[data-bpn-sell-actions]').hidden = true;
+        q('[data-bpn-spill]').textContent = '';
+        q('[data-bpn-sub]').textContent = '';
+        if (!note || (type !== 'BUY' && type !== 'SELL') || (type === 'SELL' && buyPlanDismissed)) {
+            box.hidden = true;
+            return;
+        }
+        box.hidden = false;
+        box.classList.toggle('alert-success', type === 'BUY');
+        box.classList.toggle('alert-warning', type === 'SELL');
+        const plan = note.plan;
+        if (type === 'SELL') {
+            q('[data-bpn-head]').textContent = note.sell;
+            q('[data-bpn-stop]').href = '{{ url_for('portfolio.checkpoint_reminders') }}?edit_plan=' + companyId + '#cp-card-' + companyId;
+            q('[data-bpn-sell-actions]').hidden = false;
+            return;
+        }
+        const symbols = {{ currency_symbols | tojson }};
+        const baseSym = symbols[plan.base] || plan.base + ' ';
+        const curSym = symbols[plan.currency] || plan.currency + ' ';
+        const open = plan.tranches.filter(t => t.room > 0);
+        const total = plan.tranches.length;
+        if (!open.length) {
+            q('[data-bpn-head]').textContent = 'Every tranche of your plan for ' + plan.ticker + ' is bought. More counts as unplanned.';
+            return;
+        }
+        const t = open[0];
+        q('[data-bpn-head]').textContent = 'Tranche ' + t.seq + ' of ' + total + ' in your plan for ' + plan.ticker + ': ' +
+            bpMoney(baseSym, t.amount, 0) + (t.limit === null ? ' at market.' : ' at up to ' + t.limit_label + '.');
+        q('[data-bpn-sub]').textContent = plan.bought_label + ' of ' + plan.target_label + ' bought so far.' +
+            (t.zone_since ? ' In your buy zone since ' + t.zone_since + '.' : '');
+
+        const qty = parseFloat(document.getElementById('quantity').value);
+        const price = parseFloat(document.getElementById('price_per_share').value);
+        if (!(qty > 0) || !(price > 0)) return;
+        const txnCur = document.getElementById('currency').value;
+        const toLimit = txnCur === plan.currency ? 1 : plan.rates[txnCur];
+        const baseToLimit = plan.base === plan.currency ? 1 : plan.rates[plan.base];
+        const converted = toLimit ? price * toLimit : null;
+        const amountBase = toLimit && baseToLimit ? qty * price * toLimit / baseToLimit : null;
+        const verdictBox = q('[data-bpn-verdict]');
+        const pill = q('[data-bpn-pill]');
+        const text = q('[data-bpn-text]');
+        verdictBox.hidden = false;
+        const prefix = txnCur !== plan.currency && converted !== null
+            ? 'At ' + bpMoney(curSym, converted, 2) + ' converted (1 ' + plan.currency + ' = ' + (1 / toLimit).toFixed(4) + ' ' + txnCur + '): '
+            : '';
+        if (t.limit === null) {
+            pill.textContent = 'Within plan';
+            pill.className = 'cp-pill bp-pill--filled';
+            text.textContent = 'This tranche is at market.';
+        } else if (plan.metric !== 'price') {
+            pill.textContent = 'Buy zone';
+            pill.className = 'cp-pill bp-pill--zone';
+            text.textContent = 'Within plan if it is bought while the ' + (plan.metric === 'market_cap' ? 'market cap' : 'EV') + ' is inside your limit.';
+        } else if (converted === null) {
+            pill.textContent = 'Judged on save';
+            pill.className = 'cp-pill bp-pill--waiting';
+            text.textContent = 'No ' + txnCur + ' rate is cached yet; the price is converted at the trade date\u2019s rate when saved.';
+        } else {
+            const ceiling = t.limit * (1 + plan.tolerance_pct / 100);
+            const within = converted <= ceiling;
+            pill.textContent = within ? 'Within plan' : 'Above plan';
+            pill.className = 'cp-pill ' + (within ? 'bp-pill--filled' : 'bp-pill--above');
+            text.textContent = prefix + (within
+                ? (converted > t.limit ? 'within the ' + plan.tolerance_pct + '% tolerance of your ' + t.limit_label + ' limit'
+                                       : 'at or below your ' + t.limit_label + ' limit')
+                : 'by ' + ((converted / t.limit - 1) * 100).toFixed(1) + '% over your ' + t.limit_label + ' limit. It still counts toward the plan.');
+        }
+        if (amountBase === null) return;
+        const spill = amountBase - t.room;
+        const next = open[1];
+        let spillText;
+        if (spill <= 0) {
+            spillText = 'Fills ' + bpMoney(baseSym, amountBase, 2) + ' of tranche ' + t.seq + ', ' + bpMoney(baseSym, t.room - amountBase, 2) + ' left in it.';
+        } else if (!next) {
+            spillText = 'Fills tranche ' + t.seq + '; the extra ' + bpMoney(baseSym, spill, 2) + ' is beyond the plan.';
+        } else if (spill < plan.small_spill * next.amount) {
+            spillText = 'Fills tranche ' + t.seq + '. The extra ' + bpMoney(baseSym, spill, 2) + ' is under 5% of tranche ' + next.seq + ', so it stays with tranche ' + t.seq + '.';
+        } else {
+            spillText = 'Fills tranche ' + t.seq + '; ' + bpMoney(baseSym, spill, 2) + ' goes to tranche ' + next.seq +
+                (next.limit === null ? ' (at market).' : ' (up to ' + next.limit_label + ') and is judged against that limit.');
+        }
+        q('[data-bpn-spill]').textContent = spillText;
+    }
+    ['company_id', 'currency'].forEach(id => document.getElementById(id).addEventListener('change', updateBuyPlanNote));
+    ['quantity', 'price_per_share'].forEach(id => document.getElementById(id).addEventListener('input', updateBuyPlanNote));
+    document.querySelectorAll('input[name="type"]').forEach(radio => radio.addEventListener('change', updateBuyPlanNote));
+    document.querySelector('[data-bpn-dismiss]').addEventListener('click', () => { buyPlanDismissed = true; updateBuyPlanNote(); });
+    document.addEventListener('DOMContentLoaded', updateBuyPlanNote);
 
     // Initialize on page load
     document.addEventListener('DOMContentLoaded', function () {

@@ -1,0 +1,518 @@
+/* ========================================================================
+   Buy plans: the sizing step (research decision, Decide to add), the
+   Building up block (Checkpoints card, company page) and the buy plan forms.
+   In core because the research summary (companies bundle), the company page
+   and the Checkpoints page (portfolio bundle) all use them. Colours come from
+   _variables.css; building up is green, as the mockups.
+   ======================================================================== */
+
+/* Fields outside the Checkpoints page get the same look as .cp-field there */
+.bp-sizing .cp-field,
+.bp-form .cp-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--gray-700);
+}
+
+.bp-sizing .cp-field[hidden],
+.bp-form .cp-field[hidden] {
+    display: none;
+}
+
+.bp-sizing input,
+.bp-form input[type="text"],
+.bp-form input[type="date"],
+.bp-form select,
+.bp-form textarea {
+    min-height: 40px;
+    padding: 6px 10px;
+    border: 1px solid var(--border-medium);
+    border-radius: var(--radius-md);
+    font-family: inherit;
+    font-size: var(--font-size-sm);
+    font-weight: 400;
+    color: var(--gray-900);
+    background: var(--background-white);
+}
+
+.bp-sizing .cp-field-help,
+.bp-form .cp-field-help {
+    font-size: var(--font-size-xs);
+    font-weight: 400;
+    color: var(--text-secondary);
+}
+
+.bp-form {
+    flex: 1 1 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: var(--space-md);
+    border: 1px solid #bbf7d0;
+    border-radius: var(--radius-md);
+    background: var(--background-white);
+}
+
+.bp-form[hidden] {
+    display: none;
+}
+
+.bp-form .cp-hold-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--space-sm);
+}
+
+/* Sizing step */
+.bp-sizing {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: var(--space-md);
+    border: 1px solid #bbf7d0;
+    border-radius: var(--radius-md);
+    background: var(--success-50);
+}
+
+.bp-head {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--success-600);
+}
+
+.bp-target-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 12px;
+}
+
+.bp-target input {
+    width: 10rem;
+}
+
+.bp-mode {
+    display: inline-flex;
+    border: 1px solid var(--border-medium);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+}
+
+.bp-mode-btn {
+    min-height: 40px;
+    padding: 0 12px;
+    border: none;
+    background: var(--background-white);
+    color: var(--gray-700);
+    font-size: var(--font-size-sm);
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.bp-mode-btn[aria-pressed="true"] {
+    background: var(--success-600);
+    color: #ffffff;
+}
+
+.bp-price {
+    margin-left: auto;
+    font-size: var(--font-size-sm);
+    color: var(--text-secondary);
+}
+
+.bp-price strong {
+    font-family: var(--font-mono);
+    color: var(--gray-900);
+}
+
+.bp-table {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.bp-tr {
+    display: grid;
+    grid-template-columns: 2rem minmax(6rem, 1fr) minmax(6rem, 1fr) minmax(8rem, 1.4fr) 2.5rem;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--font-size-sm);
+}
+
+.bp-tr--edit {
+    grid-template-columns: 2.5rem minmax(6rem, 1fr) minmax(6rem, 1fr) 3rem minmax(5rem, 0.8fr);
+}
+
+.bp-tr input {
+    width: 100%;
+    min-width: 0;
+}
+
+.bp-th {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+.bp-tr--locked {
+    color: var(--text-secondary);
+}
+
+.bp-seq {
+    font-family: var(--font-mono);
+    font-weight: 700;
+}
+
+.bp-hint {
+    font-size: var(--font-size-xs);
+    color: var(--gray-600);
+}
+
+.bp-hint-warn {
+    color: #92400e;
+}
+
+.bp-remove {
+    width: 40px;
+    height: 40px;
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-md);
+    background: var(--background-white);
+    color: var(--gray-600);
+    font-size: 18px;
+    cursor: pointer;
+}
+
+.bp-remove:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.bp-row-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-sm);
+}
+
+.bp-sum {
+    font-size: var(--font-size-sm);
+    font-weight: 600;
+}
+
+.bp-sum-ok {
+    color: var(--success-600);
+}
+
+.bp-sum-bad {
+    color: #92400e;
+}
+
+.bp-review input {
+    width: 12rem;
+}
+
+.bp-help,
+.bp-note {
+    margin: 0;
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+}
+
+.bp-note {
+    font-size: var(--font-size-sm);
+    color: var(--success-600);
+}
+
+/* Research summary */
+.bp-summary-block {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-bottom: var(--space-md);
+}
+
+.bp-summary-block [hidden] {
+    display: none;
+}
+
+.bp-live {
+    padding: 10px 14px;
+    border: 1px solid #bbf7d0;
+    border-radius: var(--radius-md);
+    background: var(--success-50);
+    font-size: var(--font-size-sm);
+}
+
+.bp-pass-note {
+    margin: 0;
+    font-size: var(--font-size-sm);
+    color: var(--danger-600);
+}
+
+/* Building up block */
+.bp-box {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: var(--space-md);
+    border: 1px solid #bbf7d0;
+    border-radius: var(--radius-md);
+    background: var(--background-white);
+}
+
+.bp-box-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--font-size-sm);
+    color: var(--gray-600);
+}
+
+.bp-since strong {
+    font-size: 15px;
+    color: var(--gray-900);
+}
+
+.bp-bar {
+    height: 8px;
+    border-radius: var(--radius-pill);
+    background: var(--gray-200);
+    overflow: hidden;
+}
+
+.bp-bar-fill {
+    height: 100%;
+    background: var(--success-600);
+}
+
+.bp-progress {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 6px;
+    font-size: var(--font-size-sm);
+    color: var(--gray-700);
+}
+
+.bp-to-invest {
+    font-weight: 700;
+    color: var(--success-600);
+}
+
+.bp-muted {
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+}
+
+.bp-line-track {
+    position: relative;
+    height: 14px;
+    border-bottom: 2px solid var(--gray-200);
+}
+
+.bp-mark {
+    position: absolute;
+    bottom: -6px;
+    width: 10px;
+    height: 10px;
+    margin-left: -5px;
+    border-radius: 50%;
+    background: var(--gray-400);
+}
+
+.bp-mark--now {
+    background: var(--gray-900);
+}
+
+.bp-mark--limit {
+    border-radius: 2px;
+    background: var(--success-600);
+}
+
+.bp-mark--bought {
+    background: #ffffff;
+    border: 2px solid var(--success-600);
+}
+
+.bp-line-labels {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+    margin-top: 10px;
+    font-family: var(--font-mono);
+    font-size: var(--font-size-xs);
+    color: var(--gray-600);
+}
+
+.bp-mark-label--now {
+    font-weight: 700;
+    color: var(--gray-900);
+}
+
+.bp-mark-label--limit {
+    color: var(--success-600);
+}
+
+.bp-tranches {
+    display: flex;
+    flex-direction: column;
+    border-top: 1px solid #dcfce7;
+}
+
+.bp-tranche {
+    display: grid;
+    grid-template-columns: 2rem minmax(5rem, 0.8fr) minmax(5rem, 0.8fr) minmax(10rem, 2fr);
+    align-items: center;
+    gap: 8px;
+    padding: 8px 0;
+    border-bottom: 1px solid #dcfce7;
+    font-size: var(--font-size-sm);
+}
+
+.bp-tranche--head {
+    padding: 6px 0;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+.bp-tranche--skipped {
+    color: var(--text-secondary);
+    text-decoration: line-through;
+}
+
+.bp-status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.bp-pill--filled,
+.cp-pill--building,
+.cp-kind--buy_zone {
+    background: #dcfce7;
+    color: #166534;
+}
+
+.bp-pill--above,
+.bp-pill--near,
+.cp-kind--buy_overshoot {
+    background: var(--warning-50);
+    color: #92400e;
+}
+
+.bp-pill--partial,
+.bp-pill--zone,
+.cp-kind--buy_review {
+    background: var(--success-50);
+    color: var(--success-600);
+}
+
+.bp-pill--waiting,
+.bp-pill--skipped {
+    background: var(--gray-100);
+    color: var(--gray-600);
+}
+
+.bp-over {
+    padding: 8px 12px;
+    border-radius: var(--radius-md);
+    background: var(--warning-50);
+    color: #92400e;
+    font-size: var(--font-size-sm);
+}
+
+.bp-notes {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: var(--font-size-sm);
+    color: var(--gray-700);
+}
+
+.bp-note-label {
+    font-weight: 600;
+}
+
+.cp-lane-note {
+    margin-top: 2px;
+}
+
+.bp-reason-note {
+    margin: 0;
+}
+
+@media (max-width: 640px) {
+    .bp-tr,
+    .bp-tr--edit {
+        grid-template-columns: 2rem 1fr 1fr 2.5rem;
+    }
+
+    .bp-tr .bp-hint {
+        grid-column: 2 / -1;
+    }
+
+    .bp-th span:nth-child(4) {
+        display: none;
+    }
+
+    .bp-price {
+        margin-left: 0;
+    }
+}
+
+/* Company page */
+.bp-company-line {
+    margin: 0 0 8px;
+    font-size: var(--font-size-sm);
+}
+
+.bp-company-tranches {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0 0 12px;
+    padding: 0;
+    list-style: none;
+    font-size: var(--font-size-sm);
+}
+
+.bp-company-tranches li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.bp-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-sm);
+}
+
+.bp-company .bp-form {
+    margin-top: 12px;
+}
+
+.bp-company .cp-text-danger {
+    min-height: 40px;
+    padding: 0 var(--space-sm);
+    border: none;
+    background: transparent;
+    color: var(--danger-600);
+    font-size: var(--font-size-sm);
+    font-weight: 600;
+    cursor: pointer;
+}

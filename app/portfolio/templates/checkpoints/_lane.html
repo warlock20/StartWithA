@@ -9,6 +9,7 @@
             <div class="cp-lane-text">
                 <div class="cp-lane-title"><span class="cp-ticker">{{ item.ticker }}</span> <span class="cp-lane-name cp-clamp" title="{{ item.title }}">{{ item.title }}</span></div>
                 <div class="cp-lane-detail">{{ item.detail }}</div>
+                {% for note in item.notes %}<div class="cp-lane-detail cp-lane-note">{{ note }}</div>{% endfor %}
             </div>
             <div class="cp-lane-actions">
                 {% for a in item.actions %}
@@ -24,6 +25,12 @@
                     <button type="button" class="action-btn cp-btn-sell cp-sell-open" aria-controls="cp-lane-sell-{{ row }}" aria-expanded="false">{{ a.label }}</button>
                     {% elif a.kind == 'still_selling' %}
                     <button type="button" class="action-btn cp-sell-open{% if a.primary %} primary{% endif %}" aria-controls="cp-lane-still-{{ row }}" aria-expanded="false">{{ a.label }}</button>
+                    {% elif a.kind == 'post' %}
+                    <button type="button" class="action-btn{% if a.primary %} primary{% endif %}" data-bp-post data-url="{{ a.post_url }}" data-body='{{ a.body | tojson }}'>{{ a.label }}</button>
+                    {% elif a.kind == 'buy_not_now' %}
+                    <button type="button" class="action-btn" data-bp-open aria-controls="bp-lane-notnow-{{ row }}" aria-expanded="false">{{ a.label }}</button>
+                    {% elif a.kind == 'buy_stop' %}
+                    <button type="button" class="action-btn" data-bp-open aria-controls="bp-lane-stop-{{ row }}" aria-expanded="false">{{ a.label }}</button>
                     {% elif a.kind == 'cancel_intent' %}
                     <button type="button" class="cp-text-danger cp-sell-open" aria-controls="cp-lane-cancel-{{ row }}" aria-expanded="false">{{ a.label }}</button>
                     {% endif %}
@@ -42,6 +49,18 @@
             {% for a in item.actions if a.kind == 'sell_intent' %}
             {% set form = page.sell_form(a.values.company_id, 'decide', rule_id=a.values.rule_id, dom_id='cp-lane-sell-' ~ row) %}
             {% include 'checkpoints/_sell_intent_form.html' %}
+            {% endfor %}
+            {% for a in item.actions if a.kind == 'buy_not_now' %}
+            {% set form_id = 'bp-lane-notnow-' ~ row %}{% set reason_urls = a.not_now_urls %}
+            {% set reason_title = 'Why not now?' %}{% set reason_submit = 'Save: not now' %}
+            {% set reason_help = 'Saved to your journal. Required.' %}{% set reason_note = item.reask_note %}
+            {% include 'buy_plan/_reason_form.html' %}
+            {% endfor %}
+            {% for a in item.actions if a.kind == 'buy_stop' %}
+            {% set form_id = 'bp-lane-stop-' ~ row %}{% set reason_urls = [a.stop_url] %}
+            {% set reason_title = 'Why stop here?' %}{% set reason_submit = 'Stop building' %}
+            {% set reason_help = 'What you hold becomes the position. Saved to your journal. Required.' %}{% set reason_note = none %}
+            {% include 'buy_plan/_reason_form.html' %}
             {% endfor %}
             {% if item.kind == 'sell_review' and item.sell_pending %}
             {% set sp = item.sell_pending %}{% set still_id = 'cp-lane-still-' ~ row %}{% set cancel_id = 'cp-lane-cancel-' ~ row %}

@@ -953,6 +953,189 @@ def transaction_notes(user_id: int, today: date) -> dict:
     return notes
 
 
+# Needs action
+
+OLD_RESEARCH_DAYS = 365  # a buy zone on research older than this asks whether the thesis still holds
+
+
+@dataclass
+class ZoneAlert:
+    """One "In your buy zone" item: a plan's tranches whose limits were reached and want an answer."""
+    intent: BuyIntent
+    company: Company
+    episodes: list
+    title: str
+    detail: str
+    need: Decimal  # still to buy in these tranches, reporting currency
+    cash_short: Optional[str]  # "Cash €2,000; these tranches need €15,000." or None
+    research_note: Optional[str]  # "Research from 3 Dec 2025." when old, else None
+
+
+def zone_alerts(user_id: int, today: date) -> list:
+    """The buy-zone items for Needs action, one per plan, oldest zone first."""
+    episodes = buy_zones.alerting(user_id)
+    if not episodes:
+        return []
+    by_intent = {}
+    for episode in episodes:
+        by_intent.setdefault(episode.intent_id, []).append(episode)
+    intents = {i.id: i for i in BuyIntent.query.filter(BuyIntent.id.in_(list(by_intent)))}
+    tranches = tranches_for(list(by_intent))
+    companies = {c.id: c for c in Company.query.filter(Company.id.in_({i.company_id for i in intents.values()}))}
+    project_ids = [i.research_project_id for i in intents.values() if i.research_project_id]
+    projects = {p.id: p for p in ResearchProject.query.filter(ResearchProject.id.in_(project_ids))} \
+        if project_ids else {}
+    user = db.session.get(User, user_id)
+    cash = Decimal(str(user.cash_balance)) if user is not None and user.cash_balance is not None else None
+    out = []
+    for intent_id, group in by_intent.items():
+        intent = intents.get(intent_id)
+        company = companies.get(intent.company_id) if intent else None
+        if intent is None or company is None or intent.status not in LIVE_STATUSES:
+            continue
+        rows = {t.id: t for t in tranches.get(intent_id, [])}
+        group = sorted((e for e in group if e.tranche_id in rows), key=lambda e: rows[e.tranche_id].seq)
+        if not group:
+            continue
+        base, cur, metric = intent.amount_currency, intent.price_currency, intent.limit_metric
+        fmt = watchlist_targets.format_watch_value
+        need = sum(max(Decimal(0), Decimal(str(rows[e.tranche_id].amount_base))
+                       - Decimal(str(rows[e.tranche_id].filled_base))) for e in group)
+        value = group[0].last_value if group[0].last_value is not None else group[0].value_at_open
+        seqs = [rows[e.tranche_id].seq for e in group]
+        if len(group) == 1:
+            title = (f'Closed at {fmt(metric, value, cur)}, inside your {fmt(metric, group[0].limit_value, cur)} '
+                     f'limit for tranche {seqs[0]} ({money(need, base, 0)})')
+        else:
+            names = ', '.join(str(n) for n in seqs[:-1]) + f' and {seqs[-1]}'
+            title = f'Closed at {fmt(metric, value, cur)}: {money(need, base, 0)} across tranches {names}'
+        lowest = min(Decimal(str(e.best_value)) for e in group)
+        opened = min(e.opened_at for e in group).date()
+        parts = [f'In the zone since {format_day(opened)}', f'lowest close {fmt(metric, lowest, cur)}']
+        cash_short = None
+        if cash is not None:
+            if cash >= need:
+                parts.append(f'cash {money(cash, base, 0)}')
+            else:
+                cash_short = (f'Cash {money(cash, base, 0)}; '
+                              f'{"this tranche needs" if len(group) == 1 else "these tranches need"} '
+                              f'{money(need, base, 0)}.')
+        if any(e.response == 'ignored' for e in group):
+            parts.append('no answer for two weeks')
+        project = projects.get(intent.research_project_id)
+        research_note = None
+        if project is not None and project.decision_date is not None:
+            seen = max(project.decision_date, intent.last_reviewed_at or project.decision_date)
+            if (today - seen.date()).days > OLD_RESEARCH_DAYS:
+                research_note = f'Research from {format_day(project.decision_date.date())}.'
+        out.append(ZoneAlert(intent, company, group, title, ' · '.join(parts), need, cash_short, research_note))
+    out.sort(key=lambda a: min(e.opened_at for e in a.episodes))
+    return out
+
+
+def review_due(user_id: int, today: date) -> list:
+    """Live plans whose review date has come, oldest decision first."""
+    return (BuyIntent.query.filter(BuyIntent.user_id == user_id, BuyIntent.status.in_(LIVE_STATUSES),
+                                   BuyIntent.review_on <= today)
+            .order_by(BuyIntent.decided_on, BuyIntent.id).all())
+
+
+def overshoots(user_id: int, now: datetime) -> list:
+    """(intent, extra, bought) for plans bought beyond their target and not answered yet."""
+    cutoff = naive_utc(now) - timedelta(days=REOPEN_DAYS)
+    rows = (BuyIntent.query.filter(BuyIntent.user_id == user_id,
+                                   db.or_(BuyIntent.status.in_(LIVE_STATUSES),
+                                          db.and_(BuyIntent.status == FILLED, BuyIntent.closed_at >= cutoff,
+                                                  BuyIntent.close_entry_id.is_(None))))
+            .order_by(BuyIntent.id).all())
+    out = []
+    for intent in rows:
+        info = overshoot(intent)
+        if info is not None:
+            out.append((intent, info[0], info[1]))
+    return out
+
+
+def next_limit_text(view: BuildingUp) -> str:
+    """'next limit €22.50, now 4.0% above' for the review item, or '' with no limit waiting."""
+    for row in view.tranches:
+        if row.limit_today is not None and row.status not in (T_FILLED, SKIPPED):
+            text = f'next limit {row.limit_label}'
+            return f'{text}, {row.detail}' if row.detail.startswith('now ') else text
+    return ''
+
+
+def watchlist_cells(user_id: int, company_ids, today: date) -> dict:
+    """{company_id: {'buy_plan_state', 'buy_plan_text', 'buy_plan_amount'}} for the watchlist's Buy plan column."""
+    views = views_for(user_id, company_ids, today)
+    out = {}
+    for company_id, view in views.items():
+        zone = next((t for t in view.tranches if t.pill_kind == 'zone'), None)
+        waiting = next((t for t in view.tranches if t.limit_today is not None
+                        and t.status not in (T_FILLED, SKIPPED)), None)
+        if zone is not None:
+            state, text = 'zone', f'{zone.amount_label} at up to {zone.limit_label}'
+        elif waiting is not None:
+            above = f' · {waiting.detail.replace("now ", "")}' if waiting.detail.startswith('now ') else ''
+            label = waiting.limit_label if view.metric == 'price' else f'cap {waiting.limit_label}' \
+                if view.metric == 'market_cap' else f'EV {waiting.limit_label}'
+            state, text = 'waiting', f'Waiting for {label}{above} · {waiting.amount_label}'
+        else:
+            state, text = 'market', f'{view.to_invest_label} to invest at market'
+        amount = next((t for t in view.tranches if t.status not in (T_FILLED, SKIPPED)), None)
+        out[company_id] = {'buy_plan_state': state, 'buy_plan_text': text,
+                           'buy_plan_amount': float(view.target - view.bought) if amount else None}
+    return out
+
+
+# Forms
+
+def sizing_context(user_id: int, company_id: int, today: date, dom_id: str, price_url: Optional[str] = None,
+                   preset: Optional[list] = None) -> dict:
+    """What the sizing step needs: currencies, today's price, the portfolio's value and starting rows."""
+    company = _company(user_id, company_id)
+    position = PortfolioPosition.query.filter_by(user_id=user_id, company_id=company.id).first()
+    currency = limit_currency(company, position)
+    base = _base_currency(user_id)
+    price = None
+    if position is not None and position.current_price is not None and (position.currency or '').upper() == currency:
+        price = float(position.current_price)
+    total = portfolio_value(user_id)
+    return {
+        'dom_id': dom_id, 'company_id': company.id, 'ticker': company.ticker_symbol or company.name,
+        'base': base, 'base_symbol': CurrencyService.get_currency_symbol(base),
+        'currency': currency, 'currency_symbol': CurrencyService.get_currency_symbol(currency),
+        'price': price, 'price_url': price_url, 'portfolio_value': float(total),
+        'portfolio_label': money(total, base, 0), 'today': today.isoformat(),
+        'review_on': (today + timedelta(days=REVIEW_DAYS)).isoformat(), 'review_days': REVIEW_DAYS,
+        'rows': preset or [{'amount': '', 'limit': ''}], 'max_tranches': MAX_TRANCHES,
+        'reasons': [(k, REASON_LABELS[k]) for k in REASON_KINDS if k != 'research_invest'],
+    }
+
+
+def edit_context(user_id: int, intent: BuyIntent, today: date) -> dict:
+    """The Edit plan form: every tranche, filled ones read-only, limits in today's terms."""
+    splits = transactions_for(user_id, [intent.company_id], ('SPLIT',)).get(intent.company_id, [])
+    rows = []
+    for tranche in tranches_for([intent.id])[intent.id]:
+        limit_now = buy_zones.limit_today(intent, tranche, splits)
+        filled = Decimal(str(tranche.filled_base))
+        rows.append({
+            'id': tranche.id, 'seq': tranche.seq, 'amount': f'{Decimal(str(tranche.amount_base)):.2f}',
+            'limit': f'{limit_now:.2f}' if limit_now is not None and intent.limit_metric == 'price'
+            else (f'{limit_now:.0f}' if limit_now is not None else ''),
+            'filled': float(filled), 'filled_label': money(filled, intent.amount_currency, 0),
+            'locked': tranche.status in (T_FILLED, SKIPPED), 'skipped': tranche.status == SKIPPED,
+            'min_amount': float(filled),
+        })
+    return {
+        'intent_id': intent.id, 'metric': intent.limit_metric, 'metric_column': METRIC_COLUMN.get(intent.limit_metric),
+        'base_symbol': CurrencyService.get_currency_symbol(intent.amount_currency),
+        'currency_symbol': CurrencyService.get_currency_symbol(intent.price_currency),
+        'rows': rows, 'max_tranches': MAX_TRANCHES,
+    }
+
+
 # Research
 
 def _has_plan(data: dict) -> bool:
@@ -994,6 +1177,9 @@ def on_research_decision(project, previous_decision: Optional[str], data: dict, 
             return None
         if live is not None and live.side == SELL:
             raise IntentError(SELL_PENDING_MESSAGE)
+        if from_here and live_buy.filled_pct:
+            on_watch_target_changed(project, now)  # part bought: only a waiting one-tranche plan follows
+            return live_buy
         plan = {
             'target': str(amount), 'limit_metric': project.watch_target_metric,
             'limit_currency': project.watch_target_currency,
@@ -1019,6 +1205,32 @@ def on_research_closed(project, note: str, now: datetime) -> None:
     live = live_for(project.user_id, [project.company_id]).get(project.company_id)
     if live is not None and live.research_project_id == project.id:
         close_for_research(live, CANCELLED, note, now)
+
+
+def on_watch_target_changed(project, now: datetime) -> None:
+    """The watchlist target moved: a waiting one-tranche plan made from it follows; removed, it closes."""
+    if not project.company_id:
+        return
+    live = live_for(project.user_id, [project.company_id]).get(project.company_id)
+    if live is None or live.research_project_id != project.id:
+        return
+    if project.watch_target_value is None or project.watch_target_metric != live.limit_metric:
+        close_for_research(live, CANCELLED, 'The watchlist target it waited for was removed or changed', now)
+        return
+    rows = [t for t in tranches_for([live.id])[live.id] if t.status != SKIPPED]
+    if len(rows) != 1 or Decimal(str(rows[0].filled_base)) > 0 or rows[0].limit_value is None:
+        return
+    tranche = rows[0]
+    new = Decimal(str(project.watch_target_value))
+    if live.limit_metric == 'price':
+        splits = transactions_for(live.user_id, [live.company_id], ('SPLIT',)).get(live.company_id, [])
+        new = (new * split_factor_between(splits, live.decided_on)).quantize(Decimal('0.0001'))
+    old = Decimal(str(tranche.limit_value))
+    if new != old:
+        _log(live, tranche, 'limit', old, new, 'Watchlist target changed', now)
+        tranche.limit_value = new
+        buy_zones.close_for_tranche(tranche.id, 'tranche_changed', now)
+        db.session.flush()
 
 
 class BuySide(IntentSide):
