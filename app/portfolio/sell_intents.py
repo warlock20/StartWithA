@@ -49,7 +49,7 @@ def _run(action, message: str):
     body = _body()
     if body is None:
         return json_error('A JSON object is required')
-    for key in ('reason', 'reason_note', 'blocker_note', 'change_reason'):
+    for key in ('reason', 'reason_note', 'change_reason'):
         value = body.get(key)
         if value is not None and not isinstance(value, str):
             return json_error('Notes must be text')
@@ -75,7 +75,7 @@ def _run(action, message: str):
 @require_feature('portfolio_intelligence')
 @json_errors
 def create_sell_intent():
-    """Decide to sell: record the decision, the blocker and when to look again."""
+    """Decide to sell: record the decision and when to look again; the sale is recorded later."""
     def action(body, now):
         company_id = body.get('company_id')
         if isinstance(company_id, bool) or not isinstance(company_id, (int, str)):
@@ -113,7 +113,7 @@ def cancel_sell_intent(intent_id):
 @require_feature('portfolio_intelligence')
 @json_errors
 def still_selling_sell_intent(intent_id):
-    """Answer a review: still selling, with the next review date and maybe a new blocker."""
+    """Answer a review: still selling, with the next review date."""
     return _run(lambda body, now: sell_intent_service.still_selling(current_user.id, intent_id, body, now),
                 'Review saved')
 

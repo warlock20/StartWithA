@@ -16,11 +16,23 @@
 
 # app/services/currency_service.py
 
+import logging
 from datetime import timedelta, date
 from decimal import Decimal
 from app import db
 from app.models.portfolio import ExchangeRate
 from app.utils.time_utils import now_utc
+
+logger = logging.getLogger(__name__)
+
+# A cached rate this many days before the asked date stands in when no rate for the day itself can
+# be fetched (weekends, holidays, a provider outage).
+NEAREST_RATE_DAYS = 7
+
+
+class ExchangeRateUnavailable(Exception):
+    """No exchange rate for the pair and date: not cached, not fetchable, none cached shortly before."""
+
 
 class CurrencyService:
     """
@@ -70,7 +82,19 @@ class CurrencyService:
         '.OL': 'NOK',        # Norway (Oslo)
 
         # Others
-        '.SA': 'SAR',        # Saudi Arabia
+        '.SR': 'SAR',        # Saudi Arabia (Tadawul)
+        '.SA': 'BRL',        # Brazil (B3, São Paulo)
+        '.MX': 'MXN',        # Mexico
+        '.SI': 'SGD',        # Singapore
+        '.NZ': 'NZD',        # New Zealand
+        '.TW': 'TWD',        # Taiwan
+        '.KQ': 'KRW',        # South Korea (KOSDAQ)
+        '.WA': 'PLN',        # Poland (Warsaw)
+        '.PR': 'CZK',        # Czech Republic (Prague)
+        '.BD': 'HUF',        # Hungary (Budapest)
+        '.VI': 'EUR',        # Austria (Vienna)
+        '.LS': 'EUR',        # Portugal (Lisbon)
+        '.IR': 'EUR',        # Ireland (Dublin)
         '.TA': 'ILS',        # Israel (Tel Aviv)
         '.IS': 'TRY',        # Turkey (Istanbul)
         '.JO': 'ZAR',        # South Africa (Johannesburg)
@@ -96,6 +120,14 @@ class CurrencyService:
         'SAR': 'Saudi Riyal',
         'ILS': 'Israeli Shekel',
         'TRY': 'Turkish Lira',
+        'BRL': 'Brazilian Real',
+        'MXN': 'Mexican Peso',
+        'SGD': 'Singapore Dollar',
+        'NZD': 'New Zealand Dollar',
+        'TWD': 'New Taiwan Dollar',
+        'PLN': 'Polish Zloty',
+        'CZK': 'Czech Koruna',
+        'HUF': 'Hungarian Forint',
     }
 
     # Currency symbols
@@ -118,6 +150,14 @@ class CurrencyService:
         'SAR': 'SR',
         'ILS': '₪',
         'TRY': '₺',
+        'BRL': 'R$',
+        'MXN': 'Mex$',
+        'SGD': 'S$',
+        'NZD': 'NZ$',
+        'TWD': 'NT$',
+        'PLN': 'zł',
+        'CZK': 'Kč',
+        'HUF': 'Ft',
     }
 
     # Sub-unit currencies reported by Yahoo Finance that need conversion
@@ -208,61 +248,90 @@ class CurrencyService:
         return cls.CURRENCY_NAMES.get(currency.upper(), currency)
 
     @classmethod
-    def get_exchange_rate(cls, from_currency: str, to_currency: str, rate_date: date = None) -> Decimal:
+    def get_exchange_rate(cls, from_currency: str, to_currency: str, rate_date: date = None,
+                          strict: bool = False) -> Decimal:
         """
-        Get exchange rate for a currency pair on a specific date.
-        Uses cached rates when available, fetches from API if needed.
+        Exchange rate for a currency pair on a date (default: today).
 
-        Args:
-            from_currency: Source currency code (e.g., 'EUR')
-            to_currency: Target currency code (e.g., 'USD')
-            rate_date: Date for exchange rate (default: today)
+        Cached rate for the day, else fetched: the current rate for today, the closing rate of that
+        day for a past date. Failing both, the latest cached rate up to NEAREST_RATE_DAYS before.
+        With nothing at all, strict raises ExchangeRateUnavailable; otherwise 1.0 is returned (old
+        callers that convert for display only), with a warning in the log.
 
         Returns:
             Decimal: Exchange rate (e.g., 1.08 for EUR to USD)
         """
-        # Same currency = 1.0 rate
+        from_currency, to_currency = from_currency.upper(), to_currency.upper()
         if from_currency == to_currency:
             return Decimal('1.0')
 
+        today = now_utc().date()
         if rate_date is None:
-            rate_date = now_utc().date()
+            rate_date = today
 
-        # Check cache first
         cached_rate = ExchangeRate.query.filter_by(
-            from_currency=from_currency.upper(),
-            to_currency=to_currency.upper(),
+            from_currency=from_currency,
+            to_currency=to_currency,
             date=rate_date
         ).first()
-
         if cached_rate:
             return cached_rate.rate
 
-        # Fetch from API
         try:
-            rate = cls.fetch_exchange_rate_from_api(from_currency, to_currency)
-
-            # Cache the rate
+            if rate_date >= today:
+                rate = cls.fetch_exchange_rate_from_api(from_currency, to_currency)
+            else:
+                rate = cls.fetch_historical_exchange_rate(from_currency, to_currency, rate_date)
+            rate = cls._usable_rate(rate)
             cls.cache_exchange_rate(from_currency, to_currency, rate, rate_date)
-
             return rate
-
         except Exception as e:
-            print(f"Error fetching exchange rate {from_currency}/{to_currency}: {str(e)}")
-            # If today's rate fails, try yesterday's cached rate as fallback
-            yesterday = rate_date - timedelta(days=1)
-            fallback_rate = ExchangeRate.query.filter_by(
-                from_currency=from_currency.upper(),
-                to_currency=to_currency.upper(),
-                date=yesterday
-            ).first()
+            logger.warning(f"Could not fetch the {from_currency}/{to_currency} rate for {rate_date}: {e}")
 
-            if fallback_rate:
-                return fallback_rate.rate
+        nearest = ExchangeRate.query.filter(
+            ExchangeRate.from_currency == from_currency,
+            ExchangeRate.to_currency == to_currency,
+            ExchangeRate.date <= rate_date,
+            ExchangeRate.date >= rate_date - timedelta(days=NEAREST_RATE_DAYS),
+        ).order_by(ExchangeRate.date.desc()).first()
+        if nearest:
+            return nearest.rate
 
-            # Last resort: return 1.0 (will cause issues but prevents crashes)
-            print(f"WARNING: Using rate 1.0 as fallback for {from_currency}/{to_currency}")
-            return Decimal('1.0')
+        if strict:
+            raise ExchangeRateUnavailable(
+                f'Could not get the {from_currency} to {to_currency} exchange rate for '
+                f'{rate_date.day} {rate_date.strftime("%b %Y")}. Try again in a few minutes.')
+        logger.warning(f"Using rate 1.0 as fallback for {from_currency}/{to_currency} on {rate_date}")
+        return Decimal('1.0')
+
+    @classmethod
+    def fetch_historical_exchange_rate(cls, from_currency: str, to_currency: str, rate_date: date) -> Decimal:
+        """The closing rate of a past day (the nearest trading day within 3 days), or raises."""
+        fx_ticker = f"{from_currency.upper()}{to_currency.upper()}=X"
+        close = cls._provider().get_historical_price(fx_ticker, rate_date)
+        if close is None:
+            raise ValueError(f"No exchange rate data for {fx_ticker} around {rate_date}")
+        return cls._usable_rate(close)
+
+    @staticmethod
+    def _usable_rate(rate) -> Decimal:
+        """The rate as a Decimal, or ValueError when it is not a finite number above 0 (price history
+        can hold NaN for a day). Never cache or use anything else."""
+        value = rate if isinstance(rate, Decimal) else Decimal(str(rate))
+        if not value.is_finite() or value <= 0:
+            raise ValueError(f"Unusable exchange rate {rate!r}")
+        return value
+
+    @staticmethod
+    def _provider():
+        # Lazy import to avoid circular dependency (YahooFinanceProvider imports CurrencyService)
+        from app.services.financial_data.providers.yahoo_finance import YahooFinanceProvider
+        return YahooFinanceProvider()
+
+    @classmethod
+    def currency_options(cls) -> list:
+        """(code, name, symbol) for every currency a trade can be recorded in, in display order."""
+        return [(code, name, cls.CURRENCY_SYMBOLS.get(code, code)) for code, name in cls.CURRENCY_NAMES.items()]
 
     @classmethod
     def fetch_exchange_rate_from_api(cls, from_currency: str, to_currency: str) -> Decimal:
@@ -279,12 +348,8 @@ class CurrencyService:
         Raises:
             Exception: If API call fails
         """
-        # Lazy import to avoid circular dependency (YahooFinanceProvider imports CurrencyService)
-        from app.services.financial_data.providers.yahoo_finance import YahooFinanceProvider
-
         try:
-            provider = YahooFinanceProvider()
-            rate = provider.get_exchange_rate(from_currency, to_currency)
+            rate = cls._provider().get_exchange_rate(from_currency, to_currency)
 
             if rate is None:
                 fx_ticker = f"{from_currency.upper()}{to_currency.upper()}=X"

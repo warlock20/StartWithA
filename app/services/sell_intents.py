@@ -16,8 +16,8 @@
 
 """Sell intents: the user decided to sell a position but has not sold it yet.
 
-The usual reason is an illiquid market (few or no buyers); a halt, a delisting, a lock-up or a tax
-date are others. Progress comes from the SELL transactions dated on or after the decision, so
+The decision is recorded first (Decide to sell); the sale is recorded later as an ordinary SELL
+transaction, in one go or in several. Progress comes from the SELL transactions dated on or after the decision, so
 imports, edits and deletes of sales are picked up by the next resolve() with no extra code.
 
 Nothing here commits; the route commits. exit_watch.episodes imports this module, never the
@@ -34,8 +34,8 @@ from app import db
 from app.models import (Company, CorporateAction, DestinationCheckpoint, ExitRuleTrigger, JournalEntry,
                         PortfolioPosition, SellIntent, Transaction, User)
 from app.models.portfolio import fifo_state_before, shares_held_on
-from app.models.sell_intent import (BLOCKER_LABELS, BLOCKERS, CANCELLED, FILLED, LIVE_STATUSES, OPEN, PARTIAL,
-                                    REASON_KINDS, REASON_LABELS, REVIEW_DAYS, SUPERSEDED, VOID)
+from app.models.sell_intent import (BLOCKER_LABELS, CANCELLED, FILLED, LIVE_STATUSES, OPEN, PARTIAL, REASON_KINDS,
+                                    REASON_LABELS, REVIEW_DAYS, SUPERSEDED, VOID)
 from app.services.currency_service import CurrencyService
 from app.services.findings import MUST_EXIT, project_id_for
 from app.utils.financial_utils import get_historical_price
@@ -81,8 +81,7 @@ class SellPending:
     reason_kind: str
     reason_label: str
     reason_note: Optional[str]
-    blocker: str
-    blocker_label: str
+    blocker_label: Optional[str]  # only on decisions made when the form asked what stopped the sale
     blocker_note: Optional[str]
     review_on: date
     review_label: str  # "Review due today", "Review overdue since 1 Dec 2026", "Review 17 Dec 2026"
@@ -324,25 +323,15 @@ def _bool(value, default: bool) -> bool:
     raise SellIntentError('Choose full exit or trim.')
 
 
-def default_review_on(blocker: str, today: date) -> Optional[date]:
-    days = REVIEW_DAYS.get(blocker)
-    return add_days(today, days) if days else None
+def default_review_on(today: date) -> date:
+    return add_days(today, REVIEW_DAYS)
 
 
-def _review_on(data: dict, blocker: str, today: date) -> date:
-    review_on = _date(data.get('review_on'), 'review date') or default_review_on(blocker, today)
-    if review_on is None:
-        what = 'the lock-up ends' if blocker == 'lockup' else 'to look at it again'
-        raise SellIntentError(f'Choose the review date: when {what}.')
+def _review_on(data: dict, today: date) -> date:
+    review_on = _date(data.get('review_on'), 'review date') or default_review_on(today)
     if review_on < today:
         raise SellIntentError('The review date cannot be in the past.')
     return review_on
-
-
-def _blocker(value) -> str:
-    if value not in BLOCKERS:
-        raise SellIntentError('Choose what is stopping the sale.')
-    return value
 
 
 def _fill(intent: SellIntent, user_id: int, company: Company, position: PortfolioPosition,
@@ -381,8 +370,7 @@ def _fill(intent: SellIntent, user_id: int, company: Company, position: Portfoli
     elif reason_kind == 'checkpoint':
         checkpoint_id = _checkpoint_id(user_id, company.id, _int(data.get('checkpoint_id'), 'checkpoint'))
 
-    blocker = _blocker(data.get('blocker'))
-    review_on = _review_on(data, blocker, today)
+    review_on = _review_on(data, today)
 
     decided_price = _money(data.get('decided_price'), 'price when decided')
     if decided_price is None:
@@ -399,8 +387,6 @@ def _fill(intent: SellIntent, user_id: int, company: Company, position: Portfoli
     intent.exit_rule_trigger_id = trigger_id
     intent.checkpoint_id = checkpoint_id
     intent.reason_note = reason_note
-    intent.blocker = blocker
-    intent.blocker_note = _text(data.get('blocker_note'))
     intent.decided_price = decided_price
     intent.price_currency = position.currency
     intent.limit_price = limit_price
@@ -574,15 +560,11 @@ def cancel(user_id: int, intent_id: int, reason, now: datetime) -> SellIntent:
 
 
 def still_selling(user_id: int, intent_id: int, data: dict, now: datetime) -> SellIntent:
-    """The answer to a review: a new review date (default from the blocker), maybe a new blocker."""
+    """The answer to a review: a new review date (default REVIEW_DAYS from today)."""
     intent = _live(user_id, intent_id)
     today = naive_utc(now).date()
     data = data if isinstance(data, dict) else {}
-    if data.get('blocker') not in (None, ''):
-        intent.blocker = _blocker(data.get('blocker'))
-    if 'blocker_note' in data:
-        intent.blocker_note = _text(data.get('blocker_note'))
-    intent.review_on = _review_on(data, intent.blocker, today)
+    intent.review_on = _review_on(data, today)
     intent.last_reviewed_at = naive_utc(now)
     return intent
 
@@ -732,7 +714,7 @@ def pending_view(intent: SellIntent, position: Optional[PortfolioPosition], tran
         change_pct=change, limit_price=money(limit, currency), currency=currency,
         reason_kind=intent.reason_kind, reason_label=REASON_LABELS.get(intent.reason_kind, intent.reason_kind),
         reason_note=intent.reason_note,
-        blocker=intent.blocker, blocker_label=BLOCKER_LABELS.get(intent.blocker, intent.blocker),
+        blocker_label=BLOCKER_LABELS.get(intent.blocker, intent.blocker) if intent.blocker else None,
         blocker_note=intent.blocker_note,
         review_on=intent.review_on, review_label=_review_label(intent.review_on, today),
         review_due=intent.status in LIVE_STATUSES and intent.review_on <= today,
@@ -763,6 +745,22 @@ def buy_warning(intent: SellIntent, ticker: str) -> str:
             'Cancel it on the Checkpoints page if you have changed your mind.')
 
 
+def _sold_now(user_id: int, intents: dict) -> dict:
+    """{company_id: % sold}, computed fresh from the SELL transactions (nothing is saved)."""
+    transactions = _transactions_for(user_id, intents, ('SELL',))
+    return {company_id: round(fraction_sold(counted_sells(intent, transactions.get(company_id, []))) * 100, 2)
+            for company_id, intent in intents.items()}
+
+
+def company_summary(user_id: int, company_id: int) -> Optional[str]:
+    """'Full exit decided 18 Dec 2026 · 40% sold' for the company page, or None with no live decision."""
+    intent = live_for(user_id, [company_id]).get(company_id)
+    if intent is None:
+        return None
+    sold = _sold_now(user_id, {company_id: intent})[company_id]
+    return f'{target_label(intent)} decided {format_day(intent.decided_on)} · {_pct_label(sold)} sold'
+
+
 def transaction_notes(user_id: int) -> dict:
     """{company_id: {'sell': note, 'buy': warning}} for the add-transaction form, one per live intent.
 
@@ -775,11 +773,11 @@ def transaction_notes(user_id: int) -> dict:
     companies = {c.id: c for c in Company.query.filter(Company.id.in_(list(intents)))}
     positions = {p.company_id: p for p in PortfolioPosition.query.filter(
         PortfolioPosition.user_id == user_id, PortfolioPosition.company_id.in_(list(intents)))}
-    transactions = _transactions_for(user_id, intents, ('SELL',))
+    sold_by_company = _sold_now(user_id, intents)
     notes = {}
     for company_id, intent in intents.items():
         company, position = companies.get(company_id), positions.get(company_id)
-        sold = round(fraction_sold(counted_sells(intent, transactions.get(company_id, []))) * 100, 2)
+        sold = sold_by_company[company_id]
         shares = int(position.total_shares or 0) if position else 0
         target = 'full exit' if intent.full_exit else f'trim {_pct_label(intent.target_pct)}'
         notes[company_id] = {

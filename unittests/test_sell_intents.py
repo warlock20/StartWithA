@@ -63,7 +63,7 @@ def _update(user_id, company_id, price=None):
 def held(app_context, monkeypatch):
     """A EUR investor with 1,000 XYZ.DE bought 100 days ago at €10, now €12."""
     monkeypatch.setattr(CurrencyService, 'get_exchange_rate', classmethod(
-        lambda cls, f, t, d=None: Decimal('1')))
+        lambda cls, f, t, d=None, strict=False: Decimal('1')))
     user = _make_user()
     user.base_currency = 'EUR'
     company = _make_company(user.id, name='XYZ Kleinwerte AG', ticker='XYZ.DE')
@@ -76,7 +76,7 @@ def held(app_context, monkeypatch):
 
 
 def _data(**kw):
-    data = {'full_exit': True, 'reason_kind': 'valuation', 'blocker': 'illiquid'}
+    data = {'full_exit': True, 'reason_kind': 'valuation'}
     data.update(kw)
     return data
 
@@ -102,6 +102,7 @@ def test_create_today_takes_the_current_price_and_review_default(held):
     assert intent.decided_price == Decimal('12')
     assert intent.price_currency == 'EUR'
     assert intent.review_on == TODAY + timedelta(days=14)
+    assert intent.blocker is None
 
 
 def test_create_backdated_takes_the_historical_price(held, monkeypatch):
@@ -129,8 +130,7 @@ def test_create_keeps_a_typed_price(held):
     (_data(reason_kind='other'), 'why'),
     (_data(full_exit=False, target_pct=100), 'trim'),
     (_data(full_exit=False), 'percentage'),
-    (_data(blocker='lockup'), 'review date'),
-    (_data(blocker='nope'), 'stopping'),
+    (_data(review_on=(TODAY - timedelta(days=1)).isoformat()), 'past'),
     (_data(decided_price='-1'), 'above 0'),
     (_data(limit_price='1.123456'), '4 decimal'),
 ])
@@ -373,14 +373,26 @@ def test_cancel_needs_a_reason_and_ignores_later_sales(held):
 def test_still_selling_moves_the_review_date(held):
     user, company = held
     intent = sell_intents.create(user.id, company.id, _data(), NOW)
-    sell_intents.still_selling(user.id, intent.id, {'blocker': 'halted'}, NOW)
-    assert intent.blocker == 'halted'
-    assert intent.review_on == TODAY + timedelta(days=30)
+    intent.review_on = TODAY
+    sell_intents.still_selling(user.id, intent.id, {}, NOW)
+    assert intent.review_on == TODAY + timedelta(days=14)
     assert intent.last_reviewed_at is not None
     later = TODAY + timedelta(days=3)
     sell_intents.still_selling(user.id, intent.id, {'review_on': later.isoformat()}, NOW)
     assert intent.review_on == later
     view = sell_intents.views_for(user.id, {company.id: _position(user, company)}, TODAY)[company.id]
+    assert view.blocker_label is None
+    assert view.current_price_label == 'Now'
+
+
+def test_an_older_decision_keeps_its_blocker(held):
+    user, company = held
+    intent = sell_intents.create(user.id, company.id, _data(), NOW)
+    intent.blocker, intent.blocker_note = 'halted', 'Suspended pending results'
+    db.session.flush()
+    view = sell_intents.views_for(user.id, {company.id: _position(user, company)}, TODAY)[company.id]
+    assert view.blocker_label == 'Trading halted or suspended'
+    assert view.blocker_note == 'Suspended pending results'
     assert view.current_price_label == 'Last traded price'
 
 

@@ -42,7 +42,7 @@ JSON = {'Content-Type': 'application/json'}
 def pro(client_logged_in, monkeypatch):
     """A pro EUR investor holding 1,500 XYZ.DE at €11.52, with an overdue checkpoint and no exit rule."""
     monkeypatch.setattr(CurrencyService, 'get_exchange_rate', classmethod(
-        lambda cls, f, t, d=None: Decimal('1')))
+        lambda cls, f, t, d=None, strict=False: Decimal('1')))
     client, uid = client_logged_in
     user = db.session.get(User, uid)
     user.subscription_tier = 'pro'
@@ -70,8 +70,7 @@ def _post(client, url, body):
 
 
 def _decide(client, company_id, **kw):
-    body = {'company_id': company_id, 'full_exit': True, 'reason_kind': 'valuation',
-            'blocker': 'illiquid', 'blocker_note': 'About 300 shares trade on a normal day'}
+    body = {'company_id': company_id, 'full_exit': True, 'reason_kind': 'valuation'}
     body.update(kw)
     return _post(client, '/portfolio/sell-intents', body)
 
@@ -90,13 +89,14 @@ def test_decide_change_still_selling_and_cancel(pro):
     assert response.status_code == 200, response.get_json()
     intent_id = response.get_json()['data']['intent_id']
 
-    response = _post(client, f'/portfolio/sell-intents/{intent_id}/still-selling', {'blocker': 'halted'})
+    later = TODAY + timedelta(days=5)
+    response = _post(client, f'/portfolio/sell-intents/{intent_id}/still-selling', {'review_on': later.isoformat()})
     assert response.status_code == 200
     db.session.expire_all()
-    assert db.session.get(SellIntent, intent_id).blocker == 'halted'
+    assert db.session.get(SellIntent, intent_id).review_on == later
 
     response = _post(client, f'/portfolio/sell-intents/{intent_id}/change',
-                     {'full_exit': False, 'target_pct': 40, 'reason_kind': 'valuation', 'blocker': 'illiquid',
+                     {'full_exit': False, 'target_pct': 40, 'reason_kind': 'valuation',
                       'change_reason': 'Price recovered'})
     assert response.status_code == 200, response.get_json()
     new_id = response.get_json()['data']['intent_id']
@@ -122,7 +122,7 @@ def test_someone_elses_intent_is_not_found(pro):
     intent = db.session.get(SellIntent, intent_id)
     intent.user_id = other.id
     db.session.commit()
-    for path, body in (('change', {'reason_kind': 'valuation', 'blocker': 'illiquid'}),
+    for path, body in (('change', {'reason_kind': 'valuation'}),
                        ('cancel', {'reason': 'x'}), ('still-selling', {}), ('keep-trim', {})):
         assert _post(client, f'/portfolio/sell-intents/{intent_id}/{path}', body).status_code == 404
 
@@ -173,7 +173,8 @@ def test_card_shows_sell_pending_and_drops_the_coverage_nags(pro):
     assert '€17,280.00' in html
     assert '€12.40' in html and '€11.52' in html and '€11.00' in html
     assert '−7.1%' in html
-    assert 'Blocker:</span> Illiquid: few or no buyers. About 300 shares trade on a normal day' in html
+    assert 'Blocker:' not in html
+    assert 'What is stopping the sale' not in html
     # The metric counts it
     assert re.search(r'Sell pending</div>\s*<div class="portfolio-metric-value">1</div>\s*'
                      r'<div class="portfolio-metric-subtext">€17,280.00 still to sell', html)
@@ -204,8 +205,7 @@ def test_a_passed_review_date_adds_a_sell_review_item(pro):
     assert f'/portfolio/sell-intents/{intent_id}/cancel' in html
 
 
-def test_triggered_exit_rule_offers_cant_sell_yet(pro):
-    client, uid, cid = pro
+def _triggered_rule(uid, cid):
     rule = JournalEntry(user_id=uid, company_id=cid, entry_type=MUST_EXIT,
                         title='Order backlog falls two quarters in a row', content='Order backlog falls')
     db.session.add(rule)
@@ -218,14 +218,32 @@ def test_triggered_exit_rule_offers_cant_sell_yet(pro):
     db.session.flush()
     episodes.record_check(rule, None, insight, 'triggered', NOW)
     db.session.commit()
+    return rule
+
+
+def _exit_card(client, cid, rule_id):
+    """The Must Exit card of a rule on the company page."""
+    html = client.get(f'/companies/{cid}').get_data(as_text=True)
+    start = html.index(f'<li data-finding-id="{rule_id}">')
+    return html[start:html.index('</li>', start)]
+
+
+def test_triggered_exit_rule_offers_decide_to_sell(pro):
+    client, uid, cid = pro
+    rule = _triggered_rule(uid, cid)
 
     html = _page(client, 'action')
-    assert 'Can’t sell yet' in html
+    lane = html[html.index('data-kind="exit_triggered"'):]
+    lane = lane[:lane.index('</li>')]
+    # Decide to sell and Hold anyway; the sale itself is recorded later on the transaction page
+    assert '>Decide to sell</button>' in lane
+    assert '>Hold anyway</button>' in lane
+    assert 'Can’t sell yet' not in html
+    assert 'type=SELL' not in lane
     assert f'value="exit_rule:{rule.id}" selected' in html
 
     _decide(client, cid, reason_kind='exit_rule', rule_id=rule.id)
     html = _page(client, 'action')
-    assert 'Can’t sell yet' not in html
     assert 'data-kind="exit_triggered"' not in html  # selling is quiet
     positions = _page(client)
     assert 'cp-rule--selling">Sell pending' in positions
@@ -247,3 +265,95 @@ def test_add_transaction_shows_the_sell_note_and_the_buy_warning(pro):
     day = sell_intents.format_day(TODAY)
     assert f'Part of your sell decision from {day}: full exit, 40% sold so far, 900 shares left.' in html
     assert f'You have a pending decision to sell XYZ.DE (since {day}).' in html
+
+
+# Company page: the Must Exit card
+
+def test_must_exit_card_offers_decide_to_sell_then_shows_sell_pending(pro):
+    client, uid, cid = pro
+    rule = _triggered_rule(uid, cid)
+    card = _exit_card(client, cid, rule.id)
+    assert 'Decide to sell</button>' in card
+    assert 'Hold anyway</button>' in card
+    assert 'finding-exit-sell"' not in card  # no straight-to-transaction Sell link
+    assert 'data-url="/portfolio/sell-intents"' in card
+    assert f'data-company-id="{cid}"' in card
+    assert f'value="{(TODAY + timedelta(days=14)).isoformat()}"' in card  # review date default
+    assert 'Limit price (EUR), optional' in card
+    # What the page script needs to mark every alerting rule of the company once a decision is saved
+    assert f'data-rule-id="{rule.id}" data-company-id="{cid}"' in card
+    assert 'data-response="pending"' in card
+    assert 'What is stopping the sale' not in card
+
+    response = _decide(client, cid, reason_kind='exit_rule', rule_id=rule.id, full_exit=False, target_pct=40)
+    assert response.status_code == 200, response.get_json()
+    card = _exit_card(client, cid, rule.id)
+    day = sell_intents.format_day(TODAY)
+    assert f'<strong>Sell pending:</strong> Trim 40% decided {day} · 0% sold' in card
+    assert f'/portfolio/transaction/add?company_id={cid}&amp;type=SELL' in card
+    assert 'Record a sale' in card
+    assert f'/portfolio/checkpoints?tab=positions#cp-card-{cid}' in card
+    assert 'Decide to sell</button>' not in card
+
+
+def test_must_exit_card_without_the_feature_keeps_the_sell_link(pro):
+    client, uid, cid = pro
+    rule = _triggered_rule(uid, cid)
+    db.session.get(User, uid).subscription_tier = 'amateur'
+    db.session.commit()
+    card = _exit_card(client, cid, rule.id)
+    assert 'Decide to sell' not in card
+    assert 'finding-exit-sell"' in card
+    assert 'Hold anyway</button>' in card
+
+
+def test_company_summary_counts_sales_since_the_decision(pro):
+    client, uid, cid = pro
+    assert sell_intents.company_summary(uid, cid) is None
+    _decide(client, cid)
+    db.session.add(Transaction(
+        user_id=uid, company_id=cid, type='SELL', date=TODAY, quantity=600, currency='EUR',
+        price_per_share=Decimal('11.5'), price_per_share_base=Decimal('11.5'), exchange_rate=Decimal('1'),
+        fees=Decimal('0'), fees_base=Decimal('0')))
+    db.session.flush()
+    update_portfolio_position_for_company(cid, uid)
+    db.session.commit()
+    day = sell_intents.format_day(TODAY)
+    assert sell_intents.company_summary(uid, cid) == f'Full exit decided {day} · 40% sold'
+
+
+def test_company_page_brings_a_filled_decision_up_to_date(pro):
+    """A sale recorded since the decision fills it on the company page, not only on Checkpoints."""
+    client, uid, cid = pro
+    rule = _triggered_rule(uid, cid)
+    intent_id = _decide(client, cid, reason_kind='exit_rule', rule_id=rule.id).get_json()['data']['intent_id']
+    db.session.add(Transaction(
+        user_id=uid, company_id=cid, type='SELL', date=TODAY, quantity=1500, currency='EUR',
+        price_per_share=Decimal('11.5'), price_per_share_base=Decimal('11.5'), exchange_rate=Decimal('1'),
+        fees=Decimal('0'), fees_base=Decimal('0')))
+    db.session.flush()
+    update_portfolio_position_for_company(cid, uid)
+    db.session.commit()
+    card = _exit_card(client, cid, rule.id)
+    assert 'Sell pending' not in card
+    db.session.expire_all()
+    assert db.session.get(SellIntent, intent_id).status == 'filled'
+
+
+def test_a_rule_asked_again_while_a_decision_is_live_offers_no_second_decision(pro):
+    client, uid, cid = pro
+    rule = _triggered_rule(uid, cid)
+    episode = episodes.hold(uid, rule.id, 'Debt is long-dated', NOW)
+    db.session.commit()
+    assert _decide(client, cid).status_code == 200  # decided for another reason: the rule stays held
+    episode = db.session.get(type(episode), episode.id)
+    episode.realerted_at, episode.realert_reason = NOW, 'reask'
+    db.session.commit()
+    card = _exit_card(client, cid, rule.id)
+    assert 'Still holding</button>' in card  # it alerts
+    assert 'Decide to sell' not in card
+    assert 'finding-exit-sell"' not in card
+    assert 'finding-exit-sell-form' not in card
+    day = sell_intents.format_day(TODAY)
+    assert f'<strong>Sell pending:</strong> Full exit decided {day} · 0% sold' in card
+    assert 'Record a sale' in card

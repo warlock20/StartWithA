@@ -107,25 +107,6 @@
         }
     }
 
-    function addDays(iso, days) {
-        var d = new Date(iso + 'T00:00:00Z');
-        d.setUTCDate(d.getUTCDate() + days);
-        return d.toISOString().slice(0, 10);
-    }
-
-    function jsonData(el, key) {
-        try { return JSON.parse(el.dataset[key] || '{}'); } catch (err) { return {}; }
-    }
-
-    // A new blocker sets the default review date (lock-up and tax: the user enters it)
-    function blockerChanged(form, select) {
-        var days = jsonData(form, 'reviewDays')[select.value];
-        var review = form.querySelector('[name="review_on"]');
-        if (review) review.value = days ? addDays(form.dataset.today, days) : '';
-        var help = form.querySelector('.cp-review-help');
-        if (help) help.textContent = jsonData(form, 'reviewHelp')[select.value] || '';
-    }
-
     // Backdated decision: prefill the closing price of that day, when the lookup finds one
     function decidedOnChanged(form, input) {
         var price = form.querySelector('[name="decided_price"]');
@@ -248,8 +229,7 @@
     root.addEventListener('change', function (e) {
         var form = e.target.closest('.cp-sell-form');
         if (!form) return;
-        if (e.target.name === 'blocker') blockerChanged(form, e.target);
-        else if (e.target.name === 'decided_on') decidedOnChanged(form, e.target);
+        if (e.target.name === 'decided_on') decidedOnChanged(form, e.target);
         else if (e.target.name === 'target_pct') updateChangeReason(form);
     });
 

@@ -317,12 +317,12 @@ class PortfolioAlertsService:
             hold = ItemAction('Still holding' if reask else 'Hold anyway', 'hold',
                               values={'company_id': company.id}, rule_ids=[rule.id],
                               reason_required=not reask)
-            sell = ItemAction('Sell', 'link', 'portfolio.add_transaction',
-                              {'company_id': company.id, 'type': 'SELL'}, primary=True)
-            actions = [sell, hold]
+            # Decide first; the sale itself is recorded later on the transaction page. A company
+            # already being sold has its decision, so it only gets Hold.
+            actions = [hold]
             if company.id not in self.selling:
-                actions.append(ItemAction("Can’t sell yet", 'sell_intent',
-                                          values={'company_id': company.id, 'rule_id': rule.id}))
+                actions.insert(0, ItemAction('Decide to sell', 'sell_intent', primary=True,
+                                             values={'company_id': company.id, 'rule_id': rule.id}))
             items.append(ActionItem(
                 kind, company.id, company.ticker_symbol or '', company.name or '',
                 findings.finding_text_from_editor(rule.content), detail, actions,
@@ -405,8 +405,8 @@ class PortfolioAlertsService:
             parts = [view.sold_label]
             if view.pending_value:
                 parts.append(f'{view.pending_value} still to sell')
-            blocker = view.blocker_label[0].lower() + view.blocker_label[1:]
-            parts.append(f'Blocker: {blocker}')
+            if view.blocker_label:
+                parts.append(f'Blocker: {view.blocker_label[0].lower()}{view.blocker_label[1:]}')
             actions = [
                 ItemAction('Still selling', 'still_selling', primary=True, intent_id=intent.id),
                 ItemAction('Record a sale', 'link', 'portfolio.add_transaction',

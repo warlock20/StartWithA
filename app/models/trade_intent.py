@@ -55,7 +55,8 @@ class TradeIntent(db.Model):
     shares_at_decision = db.Column(db.Integer, nullable=False)
     reason_kind = db.Column(db.String(20), nullable=False)  # the side's REASON_KINDS
     reason_note = db.Column(db.Text, nullable=True)
-    blocker = db.Column(db.String(20), nullable=False)  # the side's BLOCKERS
+    # What stopped the trade (the side's BLOCKER_LABELS). No longer asked; older decisions keep theirs.
+    blocker = db.Column(db.String(20), nullable=True)
     blocker_note = db.Column(db.Text, nullable=True)
     decided_price = db.Column(db.Numeric(14, 4), nullable=True)
     price_currency = db.Column(db.String(3), nullable=True)

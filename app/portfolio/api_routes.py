@@ -30,13 +30,14 @@ from app.journal_enhanced.utils import extract_tags_from_content
 from app import db, limiter
 from app.constants import RATELIMIT_AI
 
-from app.services.currency_service import CurrencyService
+from app.services.currency_service import CurrencyService, ExchangeRateUnavailable
 from app.services.price_service import PriceService
 from app.services.position_returns import holding_return_fields, position_return, position_returns
 from app.services.thesis_analysis import get_quick_thesis_assessment, analyze_thesis
 from app.services.financial_data import FinancialDataService
 from app.utils.blocknote_utils import blocknote_to_html
 from app.utils.decorators import json_errors, require_ai_tokens
+from app.utils.time_utils import parse_date_to_date_object
 from app.services.findings import FINDING_TYPES
 
 logger = logging.getLogger(__name__)
@@ -69,7 +70,9 @@ def check_transaction_warnings():
             "company_id": 123,
             "transaction_type": "BUY",
             "quantity": 100,
-            "price_per_share": 150.00
+            "price_per_share": 150.00,
+            "currency": "USD",       (optional, default the base currency)
+            "date": "2026-12-18"     (optional, default today)
         }
     
     Response JSON:
@@ -94,11 +97,16 @@ def check_transaction_warnings():
     # Only check warnings for BUY transactions
     if transaction_type == 'BUY' and company_id and quantity and price_per_share:
         try:
-            amount = float(quantity) * float(price_per_share)
+            # The portfolio is valued in the base currency, so the buy is too
+            base_currency = current_user.base_currency or 'USD'
+            currency = str(data.get('currency') or base_currency).upper()
+            rate_date = parse_date_to_date_object(data.get('date')) if data.get('date') else None
+            rate = CurrencyService.get_exchange_rate(currency, base_currency, rate_date, strict=True)
+            amount = float(quantity) * float(price_per_share) * float(rate)
             engine = IntelligenceEngine(current_user.id)
             warnings = engine.check_buy_transaction(int(company_id), amount)
-        except (ValueError, TypeError):
-            # Invalid input, return no warnings
+        except (ValueError, TypeError, ExchangeRateUnavailable):
+            # Invalid input or no rate: return no warnings
             pass
     
     # Convert warnings to JSON-serializable format

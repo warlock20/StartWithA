@@ -29,7 +29,8 @@ from app.models import (
     Transaction, PortfolioPosition, Company, DecisionJournal,
     ResearchProject, update_portfolio_position, ThesisEvolution
 )
-from app.services.currency_service import CurrencyService
+from app.models.portfolio import first_oversell, shares_held_on
+from app.services.currency_service import CurrencyService, ExchangeRateUnavailable
 from app.services.cash_service import CashService
 from app.services.decision_journals import (
     inherited_thesis, opening_decision_for_buy, record_rebuy_thesis, snapshot_exit_plan,
@@ -50,6 +51,29 @@ NO_RESEARCH_THESIS_MESSAGE = ('Buying {ticker} without research needs an investm
                               f'{NO_RESEARCH_THESIS_MIN_WORDS} words.')
 NO_RESEARCH_SOURCE_MESSAGE = 'Buying {ticker} without research needs to say where the idea came from.'
 NO_EXIT_PLAN_MESSAGE = 'Add at least one must-exit rule for {ticker} before buying. Every buy needs an exit plan.'
+UNKNOWN_CURRENCY_MESSAGE = 'Choose a currency from the list.'
+
+
+def traded_currency(user_id: int, company_id: int) -> Optional[str]:
+    """The currency of the user's latest BUY or SELL of the company, or None if never traded."""
+    last = (Transaction.query
+            .filter(Transaction.user_id == user_id, Transaction.company_id == company_id,
+                    Transaction.type.in_(('BUY', 'SELL')), Transaction.currency.isnot(None))
+            .order_by(Transaction.date.desc(), Transaction.id.desc()).first())
+    return last.currency if last else None
+
+
+def oversell_error(transaction: Transaction, ticker: str, held_on_date: int) -> str:
+    """What to tell the user when a SELL takes the holding below zero, then or at a later sale."""
+    bad = first_oversell(transaction.company_id, transaction.user_id)
+    if bad is None:
+        return ''
+    day = f'{transaction.date.day} {transaction.date.strftime("%b %Y")}'
+    if bad.id == transaction.id:
+        return f'You held {held_on_date:,} shares of {ticker} on {day}, so you cannot sell {transaction.quantity:,}.'
+    later = f'{bad.date.day} {bad.date.strftime("%b %Y")}'
+    return (f'Selling {transaction.quantity:,} shares of {ticker} on {day} would leave too few shares '
+            f'for your sale of {bad.quantity:,} on {later}.')
 
 
 def corporate_action_guard_error(user_id: int, company_id: int, transaction_type: str,
@@ -367,6 +391,8 @@ class TransactionService:
             fees = form_data.get('fees', '0')
             notes = form_data.get('notes', '').strip()
             currency = form_data.get('currency', 'USD').strip().upper()
+            if currency not in CurrencyService.CURRENCY_NAMES:
+                return TransactionCreationResult(success=False, error=UNKNOWN_CURRENCY_MESSAGE)
 
             # Rules typed on the buy form count towards the exit plan, so they are added
             # before validation (the check sees them through autoflush) and thrown away
@@ -457,29 +483,41 @@ class TransactionService:
             price_per_share_decimal = Decimal(price_per_share)
             fees_decimal = Decimal(fees) if fees else Decimal('0.00')
 
-            # Check for intelligence warnings
+            # Currency conversion. No rate means no base values, so the trade is refused rather
+            # than saved at a made-up rate of 1.
+            try:
+                exchange_rate = CurrencyService.get_exchange_rate(
+                    from_currency=currency,
+                    to_currency=user_base_currency,
+                    rate_date=transaction_date,
+                    strict=True
+                )
+            except ExchangeRateUnavailable as e:
+                db.session.rollback()
+                return TransactionCreationResult(success=False, error=str(e))
+
+            price_per_share_base = price_per_share_decimal * exchange_rate
+            fees_base = fees_decimal * exchange_rate
+
+            # Check for intelligence warnings (the portfolio is valued in the base currency)
             warnings = TransactionService.check_intelligence_warnings(
                 user_id=user_id,
                 company_id=company_id,
                 transaction_type=transaction_type,
                 quantity=quantity,
-                price_per_share=price_per_share_decimal
+                price_per_share=price_per_share_base
             )
+            # A sale in another currency than the earlier trades: allowed (dual listings), but said
+            if transaction_type == 'SELL':
+                earlier = traded_currency(user_id, company_id)
+                if earlier and earlier != currency:
+                    warnings.append(f'You traded {company.ticker_symbol} in {earlier} before; '
+                                    f'this sale is recorded in {currency}. Check that is the currency you sold in.')
             # Buying while a sell decision is pending: a warning, not a block
             if transaction_type == 'BUY':
                 intent = sell_intents.live_for(user_id, [company_id]).get(company_id)
                 if intent is not None:
                     warnings.append(sell_intents.buy_warning(intent, company.ticker_symbol))
-
-            # Currency conversion
-            exchange_rate = CurrencyService.get_exchange_rate(
-                from_currency=currency,
-                to_currency=user_base_currency,
-                rate_date=transaction_date
-            )
-
-            price_per_share_base = price_per_share_decimal * exchange_rate
-            fees_base = fees_decimal * exchange_rate
 
             # Log currency conversion
             if currency != user_base_currency:
@@ -509,8 +547,20 @@ class TransactionService:
                 thesis_updated=thesis_updated
             )
 
+            # A sale is checked against the shares held on its date, and against the sales after it
+            # (the validation above only compared with today's holding)
+            if transaction_type == 'SELL':
+                oversold_before = first_oversell(company_id, user_id) is not None
+                held_on_date = shares_held_on(company_id, user_id, transaction_date)
+
             db.session.add(transaction)
             db.session.flush()
+
+            if transaction_type == 'SELL' and not oversold_before:
+                error = oversell_error(transaction, company.ticker_symbol, held_on_date)
+                if error:
+                    db.session.rollback()
+                    return TransactionCreationResult(success=False, error=error)
 
             # Update portfolio position
             update_portfolio_position(transaction)
@@ -603,12 +653,19 @@ class TransactionService:
         cash_amount = Decimal(cash_amount_str)
         fees_decimal = Decimal(fees) if fees else Decimal('0.00')
 
+        if currency not in CurrencyService.CURRENCY_NAMES:
+            return TransactionCreationResult(success=False, error=UNKNOWN_CURRENCY_MESSAGE)
+
         # Currency conversion for cash amount
-        exchange_rate = CurrencyService.get_exchange_rate(
-            from_currency=currency,
-            to_currency=user_base_currency,
-            rate_date=transaction_date
-        )
+        try:
+            exchange_rate = CurrencyService.get_exchange_rate(
+                from_currency=currency,
+                to_currency=user_base_currency,
+                rate_date=transaction_date,
+                strict=True
+            )
+        except ExchangeRateUnavailable as e:
+            return TransactionCreationResult(success=False, error=str(e))
 
         cash_amount_base = cash_amount * exchange_rate
         fees_base = fees_decimal * exchange_rate
@@ -745,7 +802,9 @@ class TransactionService:
                 company_id=company_id,
                 decision_type='SELL',
                 decision_date=transaction_date,
-                investment_thesis=f'Selling {transaction.quantity} shares at ${transaction.price_per_share}',
+                investment_thesis=(f'Selling {transaction.quantity} shares at '
+                                   f'{CurrencyService.get_currency_symbol(transaction.currency or "USD")}'
+                                   f'{transaction.price_per_share:,.2f}'),
                 is_portfolio_decision=True
             )
 
