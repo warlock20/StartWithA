@@ -107,5 +107,3 @@ def test_completing_a_checklist_step_closes_its_session_without_credit(_app, app
     # Three days of wall time is not research time
     assert session.duration_minutes is None
     assert not project.total_hours_spent
-    # No longer counted as an active session on the project dashboard
-    assert project.total_time_including_active == 0.0

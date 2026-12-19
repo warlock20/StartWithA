@@ -254,7 +254,6 @@ def build_research_readme(project):
         if project.decision_date:
             lines.append(f"**Decision Date:** {project.decision_date.strftime('%Y-%m-%d')}")
 
-    lines.append(f"**Total Time Invested:** {round(project.total_hours_spent or 0, 1)} hours")
     lines.append(f"**Steps Completed:** {len(project.completed_steps or [])} of {project.step_count}")
 
     if project.last_worked_at:
@@ -292,10 +291,6 @@ def build_research_step_file(project, step_index, step):
     lines = []
     lines.append(f"# Step {step_index + 1}: {step['name']}")
     lines.append(f"**Type:** {step.get('type', 'research').replace('_', ' ').title()}")
-
-    time_spent = (project.time_per_step or {}).get(str(step_index), 0)
-    if time_spent:
-        lines.append(f"**Time Spent:** {round(time_spent)} minutes")
 
     is_completed = step_index in (project.completed_steps or [])
     lines.append(f"**Status:** {'Completed' if is_completed else 'Not completed'}")

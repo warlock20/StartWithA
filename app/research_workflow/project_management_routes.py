@@ -78,7 +78,6 @@ def my_projects():
             'progress': p.progress_percentage,
             'status': p.status,
             'last_worked': p.last_worked_at.isoformat() if p.last_worked_at else None,
-            'hours_spent': round(p.total_hours_spent or 0, 1),
             'is_overdue': p.is_overdue,
             'company_id': p.company_id,
             'dashboard_url': url_for('research_workflow.project_dashboard', project_id=p.id),
@@ -282,7 +281,6 @@ def my_projects():
             'sector': item.sector or 'N/A',
             'rejection_stage': item.rejection_stage,
             'rejection_stage_label': item.rejection_stage.replace('_', ' ').title(),
-            'time_invested': round(item.time_invested_hours, 1),
             'reason': item.reason or '',
             'rejection_date': item.rejection_date.isoformat() if item.rejection_date else None,
             'within_coc': item.within_coc or '',
@@ -302,7 +300,6 @@ def my_projects():
             'company_name': p.subject_display_name,
             'ticker': p.company.ticker_symbol if p.company else '',
             'template_name': p.template.name if p.template else 'Custom',
-            'hours_spent': round(p.total_hours_spent or 0, 1),
             'completed_at': p.completed_at.isoformat() if p.completed_at else None,
             'confidence': p.decision_confidence,
             'company_id': p.company_id,
@@ -313,7 +310,6 @@ def my_projects():
     # --- Metrics ---
     paused_count = len([p for p in active_data if p['status'] == 'paused'])
     all_projects = current_user.research_projects.all()
-    total_time = sum(p.total_hours_spent or 0 for p in all_projects)
 
     invest_count = sum(1 for p in all_projects if p.decision == 'invest')
     # Every rejection at any stage (kill checklist and research passes) against invest decisions
@@ -322,7 +318,6 @@ def my_projects():
     # --- Pipeline (sidebar) ---
     idea_count = IdeaPipeline.query.filter_by(user_id=current_user.id, status='inbox').count()
     total_companies_researched = len(active_data) + len(watchlist_data) + len(too_hard_data) + invest_count
-    avg_time = round(total_time / total_companies_researched, 1) if total_companies_researched > 0 else 0
     invest_rate = round((invest_count / total_companies_researched) * 100, 1) if total_companies_researched > 0 else 0
 
     return render_template('projects_dashboard.html',
@@ -342,7 +337,6 @@ def my_projects():
                               'targets_hit_count': len(hits),
                               'too_hard_count': len(too_hard_data),
                               'filter_rate': filter_rate,
-                              'total_time': round(total_time, 1),
                               'project_limit': settings.active_project_limit,
                           },
                           alerts=alerts,
@@ -355,8 +349,6 @@ def my_projects():
                               'invested_count': invest_count,
                           },
                           quick_stats={
-                              'total_time': round(total_time, 1),
-                              'avg_time': avg_time,
                               'invested_count': invest_count,
                               'invest_rate': invest_rate,
                           },

@@ -170,13 +170,6 @@ def project_dashboard(project_id):
         WorkSession.start_time.desc()
     ).limit(5).all()
 
-    # Calculate time spent per step
-    time_breakdown = {}
-    for step_index, minutes in (project.time_per_step or {}).items():
-        step = project.get_step(int(step_index))
-        if step:
-            time_breakdown[step['name']] = minutes
-
     # Get next steps
     next_steps = []
     if project.workflow_steps:
@@ -260,7 +253,6 @@ def project_dashboard(project_id):
                           prior_reason=ladder_state.reason if ladder_state else None,
                           prior_notes=project.too_hard_notes,
                           recent_sessions=recent_sessions,
-                          time_breakdown=time_breakdown,
                           next_steps=next_steps,
                           latest_research_session=latest_research_session,
                           days_since_last_work=days_since_last_work,
@@ -679,7 +671,7 @@ def mark_too_hard(project_id):
             }
         )
 
-        flash(f'Research project marked as too hard. Time invested: {project.total_hours_spent:.1f} hours', 'info')
+        flash('Research project marked as too hard.', 'info')
         return redirect(url_for('research_workflow.my_projects'))
 
     except Exception as e:
