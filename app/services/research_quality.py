@@ -21,8 +21,12 @@ Calculates a composite research quality score (0-100) based on:
 - Completeness: How much of the checklist/template was completed
 - Depth: Quality and thoroughness of answers
 - Breadth: Variety of analysis types performed
-- Time: Appropriate time invested (not too little, not excessive)
 - Documents: Number of source documents analyzed
+
+Time spent is deliberately not scored: in-app time misses research done
+outside the app (reading filings, listening to calls), so it penalised
+investors for working elsewhere. It is still reported as metadata
+(research_duration_minutes).
 
 This is the foundation for Phase 1 - measuring research quality
 so we can later correlate it with investment outcomes.
@@ -57,7 +61,6 @@ class ResearchQualityScore:
     completeness_score: float     # How much of checklist completed
     depth_score: float            # Quality of answers
     breadth_score: float          # Variety of analysis types
-    time_score: float             # Appropriate time invested
     document_score: float         # Document analysis depth
     
     grade: str                    # A, B, C, D, F
@@ -87,11 +90,10 @@ class ResearchQualityCalculator:
     
     # Scoring weights (must sum to 1.0)
     WEIGHTS = {
-        'completeness': 0.25,
-        'depth': 0.25,
+        'completeness': 0.30,
+        'depth': 0.30,
         'breadth': 0.20,
-        'time': 0.15,
-        'documents': 0.15
+        'documents': 0.20
     }
 
     def _get_thresholds(self, user_id: Optional[int] = None) -> Dict[str, Any]:
@@ -101,8 +103,6 @@ class ResearchQualityCalculator:
         """
         return {
             'min_questions_pct': get_config('min_questions_answered_pct', user_id, 70) / 100,
-            'min_time_minutes': get_config('min_time_minutes', user_id, 30),
-            'max_time_minutes': get_config('max_time_minutes', user_id, 480),
             'min_documents': get_config('min_documents_analyzed', user_id, 1),
             'ideal_documents': get_config('ideal_documents', user_id, 5),
             'min_answer_length': 50,         # Not user-configurable
@@ -143,7 +143,6 @@ class ResearchQualityCalculator:
         completeness = self._score_completeness(metrics, thresholds)
         depth = self._score_depth(metrics, thresholds)
         breadth = self._score_breadth(metrics, thresholds)
-        time = self._score_time(metrics, thresholds)
         documents = self._score_documents(metrics, thresholds)
         
         # Weighted overall score
@@ -151,12 +150,11 @@ class ResearchQualityCalculator:
             completeness * self.WEIGHTS['completeness'] +
             depth * self.WEIGHTS['depth'] +
             breadth * self.WEIGHTS['breadth'] +
-            time * self.WEIGHTS['time'] +
             documents * self.WEIGHTS['documents']
         )
         
         # Get improvement tips
-        tips = self._generate_tips(completeness, depth, breadth, time, documents, metrics)
+        tips = self._generate_tips(completeness, depth, breadth, documents, metrics)
         
         # Get user's average for comparison
         user_avg = self._get_user_average(metrics.get('user_id'))
@@ -167,7 +165,6 @@ class ResearchQualityCalculator:
             completeness_score=round(completeness, 1),
             depth_score=round(depth, 1),
             breadth_score=round(breadth, 1),
-            time_score=round(time, 1),
             document_score=round(documents, 1),
             grade=score_to_grade(overall),
             improvement_tips=tips,
@@ -395,25 +392,6 @@ class ResearchQualityCalculator:
         completed = sum(analysis_types)
         return (completed / len(analysis_types)) * 100
 
-    def _score_time(self, metrics: Dict, thresholds: Dict) -> float:
-        """Score based on time invested (with diminishing returns)"""
-        minutes = metrics.get('time_spent_minutes', 0)
-
-        if minutes == 0:
-            return 30.0  # Low score if no time tracked
-        elif minutes < thresholds['min_time_minutes']:
-            # Too little time
-            return (minutes / thresholds['min_time_minutes']) * 60
-        elif minutes <= 120:
-            # Good range (30-120 minutes)
-            return 70 + ((minutes - 30) / 90) * 30
-        elif minutes <= thresholds['max_time_minutes']:
-            # Acceptable but long (120-480 minutes)
-            return 80
-        else:
-            # Too much time (might indicate confusion)
-            return 70
-
     def _score_documents(self, metrics: Dict, thresholds: Dict) -> float:
         """Score based on documents analyzed"""
         docs = metrics.get('documents_analyzed', 0)
@@ -432,7 +410,6 @@ class ResearchQualityCalculator:
         completeness: float,
         depth: float,
         breadth: float,
-        time: float,
         documents: float,
         metrics: Dict
     ) -> List[str]:
@@ -462,9 +439,6 @@ class ResearchQualityCalculator:
         
         if documents < 50:
             tips.append("Analyze more source documents (annual reports, earnings calls, etc.)")
-        
-        if time < 60 and metrics.get('time_spent_minutes', 0) < 30:
-            tips.append("Spend more time on research - thorough analysis typically takes 1-2 hours")
         
         return tips[:3]  # Max 3 tips
     

@@ -45,7 +45,7 @@ from app.utils.auth_utils import owned_or_404
 from app.research_workflow.checklist_check_routes import get_all_ordered_items_for_checklist
 from app.research_workflow.session_routes import (
     finalize_session, update_project_time, complete_project_step,
-    advance_or_complete_project,
+    advance_or_complete_project, close_open_step_sessions,
 )
 from app.services.checklist_step_resolver import (
     fill_template_blank, owned_checklist, record_step_override,
@@ -830,6 +830,8 @@ def complete_research_step(project_id, step_index):
         if step_index not in project.completed_steps:
             project.completed_steps = project.completed_steps + [step_index]
 
+        close_open_step_sessions(project, step_index)
+
         # Save step notes - collect actual research data
         if not project.step_notes:
             project.step_notes = {}
@@ -989,6 +991,7 @@ def return_from_checklist(project_id, step_index):
                 project.step_notes = {}
             project.step_notes[str(step_index)] = 'Completed via legacy investment checklist'
             flag_modified(project, 'step_notes')
+            close_open_step_sessions(project, step_index)
 
             # Update last worked timestamp
             project.last_worked_at = now_utc()
