@@ -14,6 +14,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 
+from typing import Optional
 import logging
 import json
 
@@ -58,7 +59,10 @@ from app.services.duplicate_detection import DuplicateDetectionService
 from app.services.sector_service import SectorService
 from app.services.export_service import export_company_journey, safe_name
 from app.services.exit_watch import episodes as exit_episodes, view as exit_view
-from app.services import sell_intents
+from app.services.intents import core as intents_core
+from app.features import user_has_feature
+from app.services.intents import buy as buy_intents
+from app.services.intents import sell as sell_intents
 from app.services.findings import FINDING_TYPES, GREEN_FLAG, MUST_EXIT, RED_FLAG, finding_entries
 from app.companies import companies_bp
 from app.celery_tasks import fetch_financial_data_task, fetch_sec_filings_task
@@ -672,6 +676,20 @@ def _format_intrinsic_value_label(company):
         return str(val)
 
 
+def _buy_plan_context(company_id: int, is_held: bool, today) -> Optional[dict]:
+    if not user_has_feature(current_user, 'portfolio_intelligence'):
+        return None  # the plan routes are pro: no Edit or Cancel the user could not use
+    view = buy_intents.views_for(current_user.id, [company_id], today).get(company_id)
+    if view is None:
+        return None
+    intent = buy_intents.live_for(current_user.id, [company_id])[company_id]
+    return {
+        'view': view, 'held': is_held,
+        'summary': buy_intents.company_summary(current_user.id, company_id),
+        'edit': None if is_held else buy_intents.edit_context(current_user.id, intent, today),
+    }
+
+
 @companies_bp.route('/<int:company_id>')
 @login_required
 def company_detail(company_id):
@@ -681,7 +699,7 @@ def company_detail(company_id):
     # recorded since fills its decision here too. First, because a commit later in the view would
     # expire what it loaded.
     now = now_utc()
-    changed = sell_intents.resolve(current_user.id, now)
+    changed = intents_core.resolve(current_user.id, now)
     if exit_episodes.resolve(current_user.id, now) or changed:
         db.session.commit()
 
@@ -733,6 +751,8 @@ def company_detail(company_id):
         # The live decision to sell, shown on its Must Exit rules: 'Full exit decided 18 Dec 2026 · 0% sold'
         sell_pending_summary=sell_intents.company_summary(current_user.id, company_id),
         sell_review_default=sell_intents.default_review_on(now.date()).isoformat(),
+        # A live buy plan: one line when held (changed on the Checkpoints card), the plan itself when not
+        buy_plan=_buy_plan_context(company_id, journey_data['is_held'], now.date()),
         # Dashboard data
         intrinsic_display_value=intrinsic_display_value,
         intrinsic_unit=intrinsic_unit,

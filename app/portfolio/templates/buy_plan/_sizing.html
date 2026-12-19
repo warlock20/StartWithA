@@ -1,0 +1,58 @@
+{# The sizing step: target, tranches (amount + max price) and review date. Needs `sizing`
+   (intents.buy.sizing_context). Driven by static/js/buy-plan.js; BuyPlan.payload(el) reads it. #}
+<div class="bp-sizing" id="{{ sizing.dom_id }}" data-bp-sizing
+     data-price="{{ sizing.price if sizing.price is not none else '' }}"
+     data-price-url="{{ sizing.price_url or '' }}"
+     data-portfolio="{{ sizing.portfolio_value }}"
+     data-base-symbol="{{ sizing.base_symbol }}" data-symbol="{{ sizing.currency_symbol }}" data-currency="{{ sizing.currency }}"
+     data-max="{{ sizing.max_tranches }}" data-rows="{{ sizing.rows|tojson|forceescape }}">
+    <div class="bp-head">How much, and at what price</div>
+
+    <div class="bp-target-row">
+        <div class="bp-mode" role="group" aria-label="Enter the target as">
+            <button type="button" class="bp-mode-btn" data-bp-mode="amount" aria-pressed="true">{{ sizing.base_symbol }} amount</button>
+            <button type="button" class="bp-mode-btn" data-bp-mode="pct" aria-pressed="false">% of portfolio</button>
+        </div>
+        <label class="cp-field bp-target" data-bp-amount-wrap>Target ({{ sizing.base_symbol }})
+            <input type="text" inputmode="decimal" autocomplete="off" data-bp-target>
+        </label>
+        <label class="cp-field bp-target" data-bp-pct-wrap hidden>Target (%)
+            <input type="text" inputmode="decimal" autocomplete="off" data-bp-pct>
+            <span class="cp-field-help" data-bp-pct-hint>of today's {{ sizing.portfolio_label }} portfolio</span>
+        </label>
+        <div class="bp-price">Price today <strong data-bp-price>{% if sizing.price is not none %}{{ sizing.currency_symbol }}{{ '%.2f'|format(sizing.price) }}{% else %}—{% endif %}</strong></div>
+    </div>
+
+    <div class="bp-table" role="table" aria-label="Tranches">
+        <div class="bp-tr bp-th" role="row">
+            <span role="columnheader">#</span>
+            <span role="columnheader">Amount ({{ sizing.base_symbol }})</span>
+            <span role="columnheader">Max price (<span data-bp-cur>{{ sizing.currency_symbol }}</span>)</span>
+            <span role="columnheader">Today</span>
+            <span role="columnheader"><span class="visually-hidden">Remove</span></span>
+        </div>
+        <div data-bp-rows></div>
+    </div>
+    <template data-bp-row-tpl>
+        <div class="bp-tr" role="row">
+            <span role="cell" class="bp-seq" data-bp-seq></span>
+            <span role="cell"><input type="text" inputmode="decimal" autocomplete="off" data-bp-amount></span>
+            <span role="cell"><input type="text" inputmode="decimal" autocomplete="off" placeholder="at market" data-bp-limit></span>
+            <span role="cell" class="bp-hint" data-bp-hint></span>
+            <span role="cell"><button type="button" class="bp-remove" data-bp-remove>&times;</button></span>
+        </div>
+    </template>
+
+    <div class="bp-row-actions">
+        <button type="button" class="action-btn" data-bp-add>+ Add tranche</button>
+        <button type="button" class="action-btn" data-bp-all-now>Buy it all now</button>
+        <button type="button" class="action-btn" data-bp-split>Split evenly</button>
+    </div>
+    <div class="bp-sum" data-bp-sum aria-live="polite"></div>
+
+    <label class="cp-field bp-review">Review the plan on
+        <input type="date" value="{{ sizing.review_on }}" min="{{ sizing.today }}" data-bp-review>
+        <span class="cp-field-help">If it is not fully bought by then. {{ sizing.review_days }} days unless you change it.</span>
+    </label>
+    <p class="bp-help">Empty max price = at market: filled by your next purchase. Limits may go in any order; adding on good news can mean buying higher, and that is still a plan.</p>
+</div>

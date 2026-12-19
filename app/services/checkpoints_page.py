@@ -16,6 +16,7 @@
 
 """The Checkpoints page: metrics, per-position cards, date buckets and sold companies."""
 
+from decimal import Decimal
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Optional
@@ -27,7 +28,9 @@ from sqlalchemy.orm import joinedload
 from app import db
 from app.models import DestinationCheckpoint, ThesisEvolution, User
 from app.models.portfolio import PortfolioPosition, Transaction
-from app.services import findings, sell_intents
+from app.services import findings
+from app.services.intents import buy as buy_intents
+from app.services.intents import sell as sell_intents
 from app.services.portfolio_alerts import PortfolioAlertsService, held_text, source_text
 from app.services.position_coverage import exit_plan_stale_days, rule_freshness
 from app.models.sell_intent import REVIEW_DAYS
@@ -50,6 +53,7 @@ _BADGES = (
     ('exit_plan_stale', 'Exit plan not reviewed', 'info'),
     ('held', 'Held through trigger', 'held'),
     ('selling', 'Sell pending', 'selling'),
+    ('building', 'Building up', 'building'),
 )
 # A sell-pending card sorts after the problem cards
 _RANKS = {'triggered': 0, 'overdue': 1, 'no_exit_plan': 2, 'no_active_checkpoint': 2,
@@ -116,6 +120,7 @@ class PositionCard:
     rank: Optional[int]
     gaps: list = field(default_factory=list)
     sell_pending: Optional[sell_intents.SellPending] = None
+    building_up: Optional[buy_intents.BuildingUp] = None
 
     @property
     def has_problems(self) -> bool:
@@ -290,6 +295,11 @@ class CheckpointsPageService:
         return sell_intents.views_for(self.user_id, positions, self._today)
 
     @cached_property
+    def _buy_views(self) -> dict:
+        """BuildingUp by held company id: live buy plans."""
+        return buy_intents.views_for(self.user_id, self._held_ids, self._today)
+
+    @cached_property
     def _base_currency(self) -> str:
         user = db.session.get(User, self.user_id)
         return (user.base_currency if user else None) or 'USD'
@@ -383,6 +393,9 @@ class CheckpointsPageService:
         if selling:
             flags.difference_update(_MOOT_WHEN_SELLING)
             flags.add('selling')
+        building = self._buy_views.get(company.id)
+        if building is not None:
+            flags.add('building')
         ranks = [rank for flag, rank in _RANKS.items() if flag in flags]
         badges = [Badge(label, tone) for key, label, tone in _BADGES if key in flags]
 
@@ -395,7 +408,7 @@ class CheckpointsPageService:
             float(pct) if pct is not None else None, _one_line(self._theses.get(company.id)),
             badges, checkpoints, rules, min(ranks) if ranks else None,
             [g for g in row.gaps if not (selling and g.type in _MOOT_WHEN_SELLING)],
-            self._sell_views.get(company.id))
+            self._sell_views.get(company.id), building)
 
     @cached_property
     def _cards(self) -> list:
@@ -429,6 +442,9 @@ class CheckpointsPageService:
             f'{selling_rules} more selling' if selling_rules else '') if part)
         pending = [v for cid, v in self._sell_views.items() if cid in self.alerts.selling]
         pending_total = sum((v.pending_value_base or 0) for v in pending)
+        building = buy_intents.live_for(self.user_id)
+        to_invest = sum((Decimal(str(i.target_amount_base)) * (1 - Decimal(str(min(i.filled_pct or 0, 100))) / 100)
+                         for i in building.values()), Decimal(0))
         needs = len(self.lane())
         overdue = len(data.get('overdue', []))
         due_30 = len(data.get('this_week', [])) + len(data.get('this_month', []))
@@ -450,9 +466,13 @@ class CheckpointsPageService:
             Metric('active_checkpoints', 'Active checkpoints', str(len(active)),
                    f'across {_plural(len({cp.company_id for cp in active}), "position")}',
                    'flag', 'neutral'),
-            Metric('sell_pending', 'Sell pending', str(len(pending)),
-                   f'{sell_intents.money(pending_total, self._base_currency)} still to sell' if pending else '',
-                   'hourglass-split', 'info' if pending else 'neutral'),
+            Metric('pending_trades', 'Pending trades', str(len(pending) + len(building)),
+                   ' · '.join(part for part in (
+                       f'{len(pending)} selling · {sell_intents.money(pending_total, self._base_currency)} to sell'
+                       if pending else '',
+                       f'{len(building)} building · {buy_intents.money(to_invest, self._base_currency, 0)} to invest'
+                       if building else '') if part),
+                   'hourglass-split', 'info' if pending or building else 'neutral'),
         ]
 
     # Sell forms
@@ -531,6 +551,20 @@ class CheckpointsPageService:
             intent_id=view.intent_id if view else None,
             shrinking_needs_reason=mode == 'change',
         )
+
+    # Buy forms
+
+    def add_form(self, company_id: int) -> dict:
+        """Decide to add: the sizing step for a held company."""
+        return buy_intents.sizing_context(self.user_id, company_id, self._today, f'cp-buy-size-{company_id}')
+
+    def edit_form(self, company_id: int) -> Optional[dict]:
+        intent = buy_intents.live_for(self.user_id, [company_id]).get(company_id)
+        return buy_intents.edit_context(self.user_id, intent, self._today) if intent else None
+
+    def can_add(self, card) -> bool:
+        """Decide to add shows on a held position with no live trade intent of either side."""
+        return card.building_up is None and not (card.sell_pending and card.sell_pending.status in ('open', 'partial'))
 
     # Date buckets
 

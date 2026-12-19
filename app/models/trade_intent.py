@@ -35,7 +35,7 @@ class TradeIntent(db.Model):
     """A decision to trade a company that has not been carried out yet, or not in full.
 
     One table for both sides (single-table inheritance on `side`): SellIntent is
-    the sell side; a buy side (building a position in tranches) comes later. At
+    the sell side, BuyIntent the buy side (building a position in tranches). At
     most one live (open or partial) intent per user and company, whatever the
     side: you cannot be buying and selling the same company at once.
 
@@ -80,6 +80,16 @@ class TradeIntent(db.Model):
     checkpoint_id = db.Column(db.Integer, db.ForeignKey('destination_checkpoint.id', ondelete='SET NULL'),
                               nullable=True)
 
+    # Buy side
+    target_amount_base = db.Column(db.Numeric(14, 2), nullable=True)
+    amount_currency = db.Column(db.String(3), nullable=True)
+    limit_metric = db.Column(db.String(20), nullable=True)  # LIMIT_METRICS
+    research_project_id = db.Column(db.Integer, db.ForeignKey('research_project.id', ondelete='SET NULL'),
+                                    nullable=True)
+    # The last close of limit_metric the nightly check saw, in price_currency (limits' currency)
+    last_value = db.Column(db.Numeric(24, 4), nullable=True)
+    last_checked_at = db.Column(db.DateTime, nullable=True)
+
     __table_args__ = (
         db.Index('uq_trade_intent_live_company', 'user_id', 'company_id', unique=True,
                  postgresql_where=text("status IN ('open', 'partial')")),
@@ -88,6 +98,9 @@ class TradeIntent(db.Model):
         db.CheckConstraint("side <> 'sell' OR full_exit IS NOT NULL", name='ck_trade_intent_sell_full_exit'),
         db.CheckConstraint("side <> 'sell' OR full_exit OR (target_pct > 0 AND target_pct < 100)",
                            name='ck_trade_intent_sell_target'),
+        db.CheckConstraint("side <> 'buy' OR (target_amount_base > 0 AND amount_currency IS NOT NULL "
+                           "AND limit_metric IS NOT NULL)", name='ck_trade_intent_buy_target'),
+        db.CheckConstraint("side <> 'buy' OR full_exit IS NULL", name='ck_trade_intent_buy_no_exit'),
     )
 
     __mapper_args__ = {'polymorphic_on': side}

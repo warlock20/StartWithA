@@ -25,7 +25,9 @@ from flask import url_for
 from app.constants import DEFAULT_CHECKPOINT_LOOKBACK_DAYS, MIN_TRADES_FOR_INSIGHTS
 from app.models import Company, JournalEntry, ResearchOutcome
 from app.services import findings
-from app.services import sell_intents
+from app.services.intents import buy as buy_intents
+from app.services.intents import buy_zones
+from app.services.intents import sell as sell_intents
 from app.services.checkpoint_analysis_service import CheckpointAnalysisService
 from app.services.exit_watch import episodes as exit_episodes
 from app.services.exit_watch import view as exit_view
@@ -44,9 +46,12 @@ DIVERGING_LIMIT = 3
 # Lane kind -> (pill label, rank); a lower rank is listed first.
 LANE_KINDS = {
     'exit_triggered': ('Exit rule triggered', 0),
+    'buy_zone': ('In your buy zone', 0),  # a fat pitch can be gone the next day
     'checkpoint_overdue': ('Checkpoint overdue', 1),
     'missing_plan': ('Missing plan', 2),
     'sell_review': ('Sell pending review', 2),
+    'buy_review': ('Building review', 2),
+    'buy_overshoot': ('Over plan', 2),
     'exit_at_risk': ('Exit rule at risk', 3),
     'checkpoint_at_risk': ('AI: at risk', 3),
     'needs_look': ('Needs a look', 4),
@@ -86,7 +91,8 @@ class ItemAction:
     """One button on a lane row.
 
     kind: link, checkpoint_status, hold, still_valid, sell_intent (open the Decide to sell form),
-    still_selling or cancel_intent (answer a sell-pending review).
+    still_selling or cancel_intent (answer a sell-pending review), post (one JSON post of `body` to
+    endpoint/values), buy_not_now (a reason, posted to every episode) or buy_stop (Stop here, with a reason).
     """
     label: str
     kind: str
@@ -98,6 +104,8 @@ class ItemAction:
     status: Optional[str] = None
     reason_required: bool = True
     intent_id: Optional[int] = None
+    body: dict = field(default_factory=dict)
+    episode_ids: list[int] = field(default_factory=list)
 
     @property
     def link(self) -> str:
@@ -113,6 +121,18 @@ class ItemAction:
     def review_urls(self) -> list:
         return [url_for('companies.api_review_finding', company_id=self.values['company_id'],
                         entry_id=rule_id) for rule_id in self.rule_ids]
+
+    @property
+    def post_url(self) -> str:
+        return url_for(self.endpoint, **self.values)
+
+    @property
+    def not_now_urls(self) -> list:
+        return [url_for('portfolio.not_now_buy_zone', episode_id=e) for e in self.episode_ids]
+
+    @property
+    def stop_url(self) -> str:
+        return url_for('portfolio.stop_buy_intent', intent_id=self.intent_id)
 
     @property
     def status_url(self) -> str:
@@ -134,6 +154,8 @@ class ActionItem:
     checkpoint_id: Optional[int] = None
     target_date: Optional[date] = None  # overdue items sort by it
     sell_pending: Optional[object] = None  # sell_intents.SellPending of a sell_review item
+    notes: tuple[str, ...] = ()  # extra lines under the detail (buy zone variants)
+    reask_note: Optional[str] = None  # buy zone: when Not now asks again
 
     @property
     def label(self) -> str:
@@ -285,8 +307,9 @@ class PortfolioAlertsService:
 
         Needs a request context (the actions resolve URLs on read).
         """
-        items = (self._exit_items() + self._overdue_items() + self._coverage_items()
-                 + self._sell_review_items() + self._checkpoint_risk_items())
+        items = (self._exit_items() + self._buy_zone_items() + self._overdue_items() + self._coverage_items()
+                 + self._sell_review_items() + self._buy_review_items() + self._buy_overshoot_items()
+                 + self._checkpoint_risk_items())
         items.sort(key=lambda i: (i.rank, i.target_date if i.kind == 'checkpoint_overdue' else date.min,
                                   i.company_name.lower(), i.title))
         return items
@@ -417,6 +440,120 @@ class PortfolioAlertsService:
                 'sell_review', company_id, company.ticker_symbol or '', company.name or '',
                 f'Still selling? {view.target_label} decided {sell_intents.format_day(intent.decided_on)}',
                 ' · '.join(parts), actions, sell_pending=view))
+        return items
+
+    def _edit_plan_action(self, company_id: int) -> ItemAction:
+        """Edit plan lives on the Checkpoints card when held, else on the company page."""
+        if company_id in self._held_ids:
+            return ItemAction('Edit plan', 'link', 'portfolio.checkpoint_reminders',
+                              {'tab': 'positions', 'edit_plan': company_id, '_anchor': f'cp-card-{company_id}'})
+        return ItemAction('Edit plan', 'link', 'companies.company_detail',
+                          {'company_id': company_id, '_anchor': 'buy-plan'})
+
+    @cached_property
+    def _held_ids(self) -> set:
+        return {row.company.id for row in self.coverage}
+
+    def _buy_zone_items(self) -> list:
+        """One "In your buy zone" item per plan whose limits were reached and want an answer."""
+        today = now_utc().date()
+        exit_by_company = {}
+        episodes, rules, _ = self._alerting_exits
+        for episode in episodes:
+            if episode.current_status in ('triggered', 'at_risk') and episode.rule_id in rules:
+                exit_by_company.setdefault(episode.company_id, (episode, rules[episode.rule_id]))
+        items = []
+        for alert in buy_intents.zone_alerts(self.user_id, today):
+            company = alert.company
+            notes = []
+            exit_hit = exit_by_company.get(company.id)
+            not_now = ItemAction('Not now', 'buy_not_now', episode_ids=[e.id for e in alert.episodes])
+            if exit_hit is not None:
+                episode, rule = exit_hit
+                word = 'triggered' if episode.current_status == 'triggered' else 'at risk'
+                notes.append(f'Your exit rule “{findings.finding_text_from_editor(rule.content)}” is {word}. '
+                             'Decide on the rule before adding: deciding to sell ends this plan.')
+                actions = [ItemAction('Decide to sell', 'sell_intent', primary=True,
+                                      values={'company_id': company.id, 'rule_id': rule.id})]
+            else:
+                actions = [ItemAction('Buy', 'link', 'portfolio.add_transaction',
+                                      {'company_id': company.id, 'type': 'BUY'}, primary=True)]
+            if alert.research_note:
+                notes.append(f'{alert.research_note} Thesis still holds?')
+                actions.append(ItemAction('Thesis holds', 'post', 'portfolio.still_building_buy_intent',
+                                          {'intent_id': alert.intent.id}))
+            if alert.elsewhere:
+                notes.append(alert.elsewhere)
+                actions.append(ItemAction('Yes, that was my answer', 'post', 'portfolio.zone_answered_buy_intent',
+                                          {'intent_id': alert.intent.id}))
+            if alert.cash_short:
+                notes.append(alert.cash_short)
+            actions += [not_now, self._edit_plan_action(company.id)]
+            first = alert.episodes[0]
+            value = first.last_value if first.last_value is not None else first.value_at_open
+            reask = buy_intents.money(value * (1 - buy_zones.REASK_PCT / 100), alert.intent.price_currency) \
+                if alert.intent.limit_metric == 'price' else None
+            items.append(ActionItem(
+                'buy_zone', company.id, company.ticker_symbol or '', company.name or '', alert.title,
+                alert.detail, actions, notes=tuple(notes),
+                reask_note=(f'We\'ll ask again if it closes below {reask}, '
+                            f'{buy_zones.REASK_PCT:.0f}% under today\'s close.') if reask else
+                f'We\'ll ask again if it falls {buy_zones.REASK_PCT:.0f}% further.'))
+        return items
+
+    def _buy_review_items(self) -> list:
+        """One "Still building?" item per live plan whose review date has come."""
+        today = now_utc().date()
+        due = buy_intents.review_due(self.user_id, today)
+        if not due:
+            return []
+        views = buy_intents.views_for(self.user_id, [i.company_id for i in due], today)
+        companies = {c.id: c for c in Company.query.filter(Company.id.in_([i.company_id for i in due]))}
+        items = []
+        for intent in due:
+            view, company = views.get(intent.company_id), companies.get(intent.company_id)
+            if view is None or company is None:
+                continue
+            parts = [f'{view.bought_label} of {view.target_label} bought']
+            limit = buy_intents.next_limit_text(view)
+            if limit:
+                parts.append(limit)
+            actions = [
+                ItemAction('Still building', 'post', 'portfolio.still_building_buy_intent',
+                           {'intent_id': intent.id}, primary=True),
+                self._edit_plan_action(company.id),
+                ItemAction('Stop here', 'buy_stop', intent_id=intent.id),
+            ]
+            items.append(ActionItem(
+                'buy_review', company.id, company.ticker_symbol or '', company.name or '',
+                f'Still building? Plan decided {buy_intents.format_day(intent.decided_on)}',
+                ' · '.join(parts), actions))
+        return items
+
+    def _buy_overshoot_items(self) -> list:
+        """Bought beyond the plan by more than 5%: raise the target, or keep it."""
+        items = []
+        found = buy_intents.overshoots(self.user_id, now_utc())
+        if not found:
+            return []
+        companies = {c.id: c for c in Company.query.filter(Company.id.in_([i.company_id for i, _, _ in found]))}
+        for intent, extra, bought in found:
+            company = companies.get(intent.company_id)
+            if company is None:
+                continue
+            base = intent.amount_currency
+            target = buy_intents.money(intent.target_amount_base, base, 0)
+            new = buy_intents.money(bought, base, 0)
+            actions = [
+                ItemAction(f'Raise to {new}', 'post', 'portfolio.overshoot_buy_intent', {'intent_id': intent.id},
+                           primary=True, body={'raise': True}),
+                ItemAction(f'Keep {target}', 'post', 'portfolio.overshoot_buy_intent', {'intent_id': intent.id},
+                           body={'raise': False}),
+            ]
+            items.append(ActionItem(
+                'buy_overshoot', company.id, company.ticker_symbol or '', company.name or '',
+                f'You bought {new} of a {target} plan. Raise the target to {new}?',
+                f'Keep leaves the extra {buy_intents.money(extra, base, 0)} as an unplanned purchase.', actions))
         return items
 
     def _checkpoint_risk_items(self) -> list:

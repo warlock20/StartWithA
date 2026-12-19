@@ -26,7 +26,8 @@ from app.utils.decorators import json_errors, require_feature
 
 from app.services.checkpoints_page import CheckpointsPageService
 from app.services.exit_watch import episodes as exit_episodes
-from app.services import sell_intents
+from app.services.intents import core as intents_core
+from app.services.intents import sell as sell_intents
 from app.utils.time_utils import now_utc
 
 logger = logging.getLogger(__name__)
@@ -66,7 +67,7 @@ def checkpoint_reminders():
     # Sell intents, then exit-rule episodes (they read the intents), committing only on a change,
     # so the loads below stay loaded
     now = now_utc()
-    changed = sell_intents.resolve(current_user.id, now)
+    changed = intents_core.resolve(current_user.id, now)
     if exit_episodes.resolve(current_user.id, now) or changed:
         db.session.commit()
 

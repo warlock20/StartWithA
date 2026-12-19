@@ -1,0 +1,46 @@
+{# Edit plan: tranches not filled can change amount and max, or be skipped; new tranches can be added.
+   Needs form_id and `edit` (intents.buy.edit_context). #}
+{% if edit %}
+<form class="bp-form bp-edit-form" id="{{ form_id }}" data-bp-edit data-url="{{ url_for('portfolio.edit_buy_intent', intent_id=edit.intent_id) }}"
+      data-max="{{ edit.max_tranches }}" hidden>
+    <h4 class="cp-sell-form-title">Edit plan</h4>
+    <div class="bp-table" role="table" aria-label="Tranches">
+        <div class="bp-tr bp-tr--edit bp-th" role="row">
+            <span role="columnheader">#</span>
+            <span role="columnheader">Amount ({{ edit.base_symbol }})</span>
+            <span role="columnheader">{{ edit.metric_column }} ({{ edit.currency_symbol }}{% if edit.metric != 'price' %}, full value{% endif %})</span>
+            <span role="columnheader">Skip</span>
+            <span role="columnheader">Bought</span>
+        </div>
+        <div data-bp-edit-rows>
+        {% for r in edit.rows %}
+        <div class="bp-tr bp-tr--edit{% if r.locked %} bp-tr--locked{% endif %}" role="row" data-id="{{ r.id }}"{% if r.locked %} data-locked{% endif %}{% if r.skipped %} data-skipped{% endif %}>
+            <span role="cell" class="bp-seq">{{ r.seq }}</span>
+            <span role="cell"><input type="text" inputmode="decimal" value="{{ r.amount }}" data-bp-amount aria-label="Tranche {{ r.seq }} amount"{% if r.locked %} disabled{% endif %}></span>
+            <span role="cell"><input type="text" inputmode="decimal" value="{{ r.limit }}" placeholder="at market" data-bp-limit aria-label="Tranche {{ r.seq }} max"{% if r.locked %} disabled{% endif %}></span>
+            <span role="cell">{% if not r.locked and not r.filled %}<input type="checkbox" data-bp-skip aria-label="Skip tranche {{ r.seq }}">{% elif r.skipped %}skipped{% endif %}</span>
+            <span role="cell" class="bp-muted">{{ r.filled_label if r.filled else '—' }}</span>
+        </div>
+        {% endfor %}
+        </div>
+    </div>
+    <template data-bp-new-tpl>
+        <div class="bp-tr bp-tr--edit" role="row" data-new>
+            <span role="cell" class="bp-seq">new</span>
+            <span role="cell"><input type="text" inputmode="decimal" data-bp-amount aria-label="New tranche amount"></span>
+            <span role="cell"><input type="text" inputmode="decimal" placeholder="at market" data-bp-limit aria-label="New tranche max"></span>
+            <span role="cell"><button type="button" class="bp-remove" data-bp-remove aria-label="Remove the new tranche">&times;</button></span>
+            <span role="cell"></span>
+        </div>
+    </template>
+    <div class="bp-row-actions"><button type="button" class="action-btn" data-bp-add-new>+ Add tranche</button></div>
+    <label class="cp-field">Why the change (optional, kept in the plan's history)
+        <textarea name="note" rows="2" maxlength="2000"></textarea>
+    </label>
+    <p class="bp-help">Filled tranches stay as they are. A tranche partly bought cannot go below what is bought. The target becomes the sum of the tranches.</p>
+    <div class="cp-hold-buttons">
+        <button type="button" class="action-btn" data-bp-close>Cancel</button>
+        <button type="submit" class="action-btn primary">Save changes</button>
+    </div>
+</form>
+{% endif %}

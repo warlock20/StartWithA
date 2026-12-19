@@ -1,5 +1,6 @@
 {# Valuation target fields for the Move to Watchlist modal. Driven by static/js/watch-target.js.
-   Posts target_metric, target_value (billions for cap/EV) and target_currency. #}
+   Posts target_metric, target_value (billions for cap/EV) and target_currency; with buy_amount_field
+   also watch_amount, which turns the target into a one-tranche buy plan. #}
 <div class="border rounded-3 p-3" style="background:#f0fdf4;border-color:#bbf7d0 !important;" data-watch-target>
     <div class="d-flex align-items-center gap-2 mb-3 text-success fw-semibold text-uppercase small">
         <i class="bi bi-bullseye"></i> Valuation target
@@ -47,5 +48,16 @@
     </div>
 
     <div class="small mt-2 d-none" data-wt-implied></div>
+    {% if buy_amount_field %}
+    <div class="mt-3">
+        <label for="watchAmount" class="form-label mb-1">If it gets there, I'll buy</label>
+        <div class="input-group" style="max-width: 16rem;">
+            <span class="input-group-text">{{ current_user.base_currency|currency_symbol }}</span>
+            <input type="text" inputmode="decimal" class="form-control" id="watchAmount" name="watch_amount"
+                   autocomplete="off" aria-describedby="watchAmountHint" data-wt-amount>
+        </div>
+        <div class="form-text" id="watchAmountHint" data-wt-amount-hint>Without an amount this stays a plain watchlist target: checked every night, no plan.</div>
+    </div>
+    {% endif %}
     <div class="form-text mt-2">Checked daily after market close, in the stock's own currency.</div>
 </div>

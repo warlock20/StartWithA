@@ -226,6 +226,30 @@
         <textarea id="decisionNotes" class="form-control" rows="3"
                   placeholder="Why this decision? What would change your mind?">{{ project.decision_notes or '' }}</textarea>
     </div>
+    {% if buy_plan %}
+    <div class="bp-summary-block" id="summaryBuyBlock">
+        {% if buy_plan.live_summary %}
+        <div class="bp-live" data-bp-live>
+            <strong>Buy plan:</strong> {{ buy_plan.live_summary }}.
+            <a href="{{ url_for('portfolio.checkpoint_reminders') }}">Change it on the Checkpoints page</a>
+            or <a href="{{ url_for('companies.company_detail', company_id=project.company_id) }}">the company page</a>.
+        </div>
+        {% if buy_plan.pass_closes %}
+        <p class="bp-pass-note" data-bp-pass-note{% if project.decision != 'pass' %} hidden{% endif %}>Passing closes the buy plan for {{ buy_plan.sizing.ticker }}. Your notes become its close note.</p>
+        {% endif %}
+        {% if buy_plan.watchlist_closes %}
+        <p class="bp-pass-note" data-bp-watchlist-note hidden>Moving to the watchlist closes this research's buy plan for {{ buy_plan.sizing.ticker }}: nothing of it is bought yet. Set a target with an amount on the watchlist to plan again.</p>
+        {% endif %}
+        {% else %}
+        <div data-bp-invest-only{% if project.decision != 'invest' %} hidden{% endif %}>
+            {% if buy_plan.closed_note %}<p class="bp-muted" data-bp-closed>{{ buy_plan.closed_note }}</p>{% endif %}
+            <p class="bp-note">Enter a target and saving creates your buy plan; leave it empty to save the decision alone. Each tranche with a max price is checked every night, and the plan shows on the Checkpoints page once you hold shares.</p>
+            {% set sizing = buy_plan.sizing %}
+            {% include 'buy_plan/_sizing.html' %}
+        </div>
+        {% endif %}
+    </div>
+    {% endif %}
     {% if project.company_id %}
     {% set findings_url = url_for('companies.api_add_finding', company_id=project.company_id) %}
     {% include 'partials/_findings_editor.html' %}
@@ -294,6 +318,7 @@
     </div>
 </div>
 
+<script src="{{ url_for('static', filename='js/buy-plan.js') }}"></script>
 <script>
 const SummaryPage = {
     projectId: {{ project.id }},
@@ -312,11 +337,35 @@ const SummaryPage = {
         item.classList.toggle('expanded');
     },
 
-    // Select decision
+    // Select decision. Invest shows the sizing step (it creates the buy plan), so the panel opens.
     selectDecision(btn, decision) {
         document.querySelectorAll('.summary-decision-btn').forEach(b => b.classList.remove('selected'));
         btn.classList.add('selected');
         this.currentDecision = decision;
+        const investOnly = document.querySelector('[data-bp-invest-only]');
+        const passNote = document.querySelector('[data-bp-pass-note]');
+        const watchlistNote = document.querySelector('[data-bp-watchlist-note]');
+        if (investOnly) investOnly.hidden = decision !== 'invest';
+        if (passNote) passNote.hidden = decision !== 'pass';
+        if (watchlistNote) watchlistNote.hidden = decision !== 'watchlist';
+        const panel = document.getElementById('summaryExpandedPanel');
+        if ((investOnly && decision === 'invest') || (passNote && decision === 'pass')
+                || (watchlistNote && decision === 'watchlist')) {
+            if (!panel.classList.contains('show')) this.toggleExpand();
+        }
+    },
+
+    // The sizing step's fields, sent with an invest decision when no plan is live yet
+    buyPlanFields() {
+        const sizing = document.getElementById('summaryBuyPlan');
+        if (this.currentDecision !== 'invest' || !sizing) return {};
+        // No target entered: Invest is saved without a plan (the notes alone can change)
+        if (window.BuyPlan.isEmpty(sizing)) return {};
+        const plan = window.BuyPlan.payload(sizing);
+        const fields = { tranches: JSON.stringify(plan.tranches), review_on: plan.review_on };
+        if (plan.limit_currency) fields.limit_currency = plan.limit_currency;
+        if (plan.target_pct) fields.target_pct = plan.target_pct; else fields.target = plan.target;
+        return fields;
     },
 
     // Toggle expanded panel
@@ -388,6 +437,13 @@ const SummaryPage = {
 
         // Get form data
         const confidence = document.getElementById('confidenceSlider').value;
+        let planFields;
+        try {
+            planFields = this.buyPlanFields();
+        } catch (err) {
+            if (window.showToast) window.showToast(err.message, 'error'); else alert(err.message);
+            return;
+        }
         // Show loading
         saveBtn.disabled = true;
         saveBtn.innerHTML = '<i class="bi bi-arrow-repeat spin"></i> Saving...';
@@ -401,10 +457,16 @@ const SummaryPage = {
                 body: new URLSearchParams({
                     decision: this.currentDecision,
                     confidence: confidence,
-                    decision_notes: document.getElementById('decisionNotes').value
+                    decision_notes: document.getElementById('decisionNotes').value,
+                    ...planFields
                 })
             });
 
+            if (!response.ok && response.status === 400) {
+                // A buy plan the server refused (tranches that do not add up, a pending sale): say why
+                const data = await response.json().catch(() => null);
+                throw Object.assign(new Error((data && data.error) || 'Failed to save'), { shown: true });
+            }
             if (response.ok) {
                 // Update the badge in header
                 const badge = document.querySelector('.summary-decision-badge');
@@ -432,6 +494,7 @@ const SummaryPage = {
             }
         } catch (error) {
             console.error('Error saving decision:', error);
+            if (error.shown && window.showToast) window.showToast(error.message, 'error');
             saveBtn.innerHTML = '<i class="bi bi-exclamation-triangle"></i> Error';
             saveBtn.style.background = 'var(--danger-500)';
 

@@ -17,6 +17,10 @@
     <p class="cp-thesis"><span class="cp-thesis-label">Thesis:</span> {{ card.thesis or 'No thesis recorded yet.' }}</p>
 
     {% if card.sell_pending %}{% include 'checkpoints/_sell_pending.html' %}{% endif %}
+    {% if card.building_up %}
+    {% set bu = card.building_up %}{% set bu_scope = card.company_id %}{% set edit_form = page.edit_form(card.company_id) %}
+    {% include 'checkpoints/_building_up.html' %}
+    {% endif %}
 
     <div class="cp-card-section">
         <div class="cp-section-label">Checkpoints</div>
@@ -72,6 +76,9 @@
         {% if not card.sell_pending or card.sell_pending.status not in ('open', 'partial') %}
         <button type="button" class="action-btn cp-btn-sell cp-sell-open" aria-controls="cp-sell-decide-{{ card.company_id }}" aria-expanded="false">Decide to sell</button>
         {% endif %}
+        {% if page.can_add(card) %}
+        <button type="button" class="action-btn" data-bp-open aria-controls="bp-add-{{ card.company_id }}" aria-expanded="false">Decide to add</button>
+        {% endif %}
         <a href="{{ url_for('companies.destination_analysis', company_id=card.company_id) }}" class="action-btn">Add checkpoint</a>
         <a href="{{ url_for('companies.company_detail', company_id=card.company_id, _anchor='research/findings') }}" class="action-btn">Add exit rule</a>
         <a href="{{ url_for('companies.company_detail', company_id=card.company_id) }}" class="cp-link">Company page</a>
@@ -79,5 +86,9 @@
     {% if not card.sell_pending or card.sell_pending.status not in ('open', 'partial') %}
     {% set form = page.sell_form(card.company_id, 'decide') %}
     {% include 'checkpoints/_sell_intent_form.html' %}
+    {% endif %}
+    {% if page.can_add(card) %}
+    {% set sizing = page.add_form(card.company_id) %}{% set form_id = 'bp-add-' ~ card.company_id %}
+    {% include 'buy_plan/_add_form.html' %}
     {% endif %}
 </article>

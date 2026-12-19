@@ -24,7 +24,7 @@ import pytest
 from app import db
 from app.models import AIInsight, ExitRuleTrigger, JournalEntry
 from app.models.portfolio import Transaction, update_portfolio_position_for_company
-from app.services import sell_intents
+from app.services.intents import sell as sell_intents
 from app.services.exit_watch import CONTEXT_TYPE
 from app.services.exit_watch import episodes
 from app.services.findings import MUST_EXIT

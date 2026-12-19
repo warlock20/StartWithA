@@ -100,6 +100,7 @@ from .user_monitor_setting import UserMonitorSetting
 from .exit_rule_trigger import ExitRuleTrigger
 from .trade_intent import TradeIntent
 from .sell_intent import SellIntent
+from .buy_intent import BuyIntent, BuyZoneEpisode, IntentTranche, IntentTrancheChange
 from .research_effectiveness import ResearchEffectivenessDismissal
 from .ai_intelligence import (
     ResearchOutcome,
@@ -226,6 +227,10 @@ __all__ = [
     'ExitRuleTrigger',
     'TradeIntent',
     'SellIntent',
+    'BuyIntent',
+    'IntentTranche',
+    'IntentTrancheChange',
+    'BuyZoneEpisode',
     'ResearchEffectivenessDismissal',
     # AI Intelligence models
     'ResearchOutcome',

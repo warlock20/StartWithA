@@ -417,7 +417,7 @@
         </div>
     </div>
 </div>
-<template id="watchTargetFieldsTpl">{% with project = {'company': none} %}{% include 'partials/_watch_target_fields.html' %}{% endwith %}</template>
+<template id="watchTargetFieldsTpl">{% with project = {'company': none}, buy_amount_field = has_feature('portfolio_intelligence') %}{% include 'partials/_watch_target_fields.html' %}{% endwith %}</template>
 {% endblock %}
 
 {% block scripts %}
@@ -657,7 +657,7 @@ document.addEventListener('DOMContentLoaded', function() {
                         const row = cell.getRow().getData();
                         if (!row.target_display) return '<span class="table-cell-muted">--</span>';
                         const edit = row.set_target_url
-                            ? ` <a href="#" class="js-set-target" data-url="${esc(row.set_target_url)}" data-metrics="${esc(row.metrics_url)}" data-company="${esc(row.company_name)}" data-ticker="${esc(row.ticker)}" data-has-target="1" data-metric="${esc(row.target_metric)}" data-value="${esc(row.target_input_value)}" title="Edit target" aria-label="Edit target"><i class="bi bi-pencil"></i></a>`
+                            ? ` <a href="#" class="js-set-target" data-url="${esc(row.set_target_url)}" data-metrics="${esc(row.metrics_url)}" data-company="${esc(row.company_name)}" data-ticker="${esc(row.ticker)}" data-has-target="1" data-metric="${esc(row.target_metric)}" data-value="${esc(row.target_input_value)}" data-amount="${esc(row.buy_plan_amount == null ? '' : row.buy_plan_amount)}" title="Edit target" aria-label="Edit target"><i class="bi bi-pencil"></i></a>`
                             : '';
                         return `<span class="rcl-cell-badge rcl-cell-badge--manual">${esc(row.target_metric_label)}</span> ${esc(row.target_display)}${edit}`;
                     }
@@ -694,6 +694,31 @@ document.addEventListener('DOMContentLoaded', function() {
                                 return '<span class="table-cell-muted">--</span>';
                             default:
                                 return '<span class="table-cell-muted">--</span>';
+                        }
+                    }
+                },
+                {
+                    title: "Buy plan",
+                    cssClass: "dt-cell-wrap",
+                    field: "buy_plan_state",
+                    headerSort: false,
+                    visible: {{ 'true' if has_feature('portfolio_intelligence') else 'false' }},
+                    minWidth: 200,
+                    formatter: function(cell) {
+                        const row = cell.getRow().getData();
+                        const editLink = (label) => row.set_target_url
+                            ? `<a href="#" class="js-set-target" data-url="${esc(row.set_target_url)}" data-metrics="${esc(row.metrics_url)}" data-company="${esc(row.company_name)}" data-ticker="${esc(row.ticker)}" data-has-target="1" data-metric="${esc(row.target_metric)}" data-value="${esc(row.target_input_value)}" data-amount="${esc(row.buy_plan_amount == null ? '' : row.buy_plan_amount)}">${label}</a>`
+                            : '';
+                        switch (row.buy_plan_state) {
+                            case 'zone':
+                                return `<span class="rcl-cell-badge" style="background:#dcfce7;color:#166534;">In your buy zone</span><br><small>${esc(row.buy_plan_text)}</small> <a href="${esc(row.buy_url)}" class="position-btn">Buy</a>`;
+                            case 'waiting':
+                            case 'market':
+                                return `<span>${esc(row.buy_plan_text)}</span>`;
+                            case 'target_only':
+                                return `<span class="table-cell-muted">Target only, no amount</span> &middot; ${editLink('Add an amount')}`;
+                            default:
+                                return '<span class="table-cell-muted">none</span>';
                         }
                     }
                 },
@@ -824,6 +849,8 @@ document.addEventListener('DOMContentLoaded', function() {
             holder.appendChild(document.getElementById('watchTargetFieldsTpl').content.cloneNode(true));
             const tickerSlot = holder.querySelector('[data-wt-ticker]');
             if (tickerSlot) tickerSlot.textContent = link.dataset.ticker || '';
+            const amountInput = holder.querySelector('[data-wt-amount]');
+            if (amountInput) amountInput.value = link.dataset.amount || '';
             document.getElementById('watchTargetForm').action = link.dataset.url;
             document.getElementById('watchTargetCompany').textContent = link.dataset.company;
             document.getElementById('watchTargetClear').value = '';

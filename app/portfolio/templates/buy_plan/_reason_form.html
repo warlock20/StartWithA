@@ -1,0 +1,13 @@
+{# A required reason posted as {reason} to every url in `reason_urls` (Stop here, Cancel plan, Not now).
+   Needs form_id, reason_urls, reason_title, reason_submit, reason_help; optional reason_note. #}
+<form class="bp-form bp-reason-form" id="{{ form_id }}" data-bp-reason data-urls="{{ reason_urls | tojson | forceescape }}" hidden>
+    <label class="cp-field">{{ reason_title }}
+        <textarea name="reason" rows="2" required maxlength="2000" aria-describedby="{{ form_id }}-help"></textarea>
+        <span class="cp-field-help" id="{{ form_id }}-help">{{ reason_help }}</span>
+    </label>
+    {% if reason_note %}<p class="bp-muted bp-reason-note">{{ reason_note }}</p>{% endif %}
+    <div class="cp-hold-buttons">
+        <button type="button" class="action-btn" data-bp-close>Cancel</button>
+        <button type="submit" class="action-btn primary">{{ reason_submit }}</button>
+    </div>
+</form>

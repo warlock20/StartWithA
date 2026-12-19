@@ -386,6 +386,10 @@
 {% if show_transactions %}
 {% include 'components/_tabulator_js.html' %}
 {% endif %}
+{% if buy_plan %}
+<script src="{{ url_for('static', filename='js/buy-plan.js') }}"></script>
+<script src="{{ url_for('static', filename='js/buy-plan-actions.js') }}"></script>
+{% endif %}
 {# ---- Data bridge: pass template variables to JS ---- #}
 <script>
 window.companyConfig = {

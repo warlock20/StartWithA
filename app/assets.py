@@ -78,6 +78,8 @@ css_core = Bundle(
     # Reusable detail card for truncated preview cells (detail-card.js).
     'css/modules/_detail-card.css',
     'css/modules/_exit-plan-snapshot.css',
+    # Buy plans: sizing step, Building up block and forms (research summary, company page, Checkpoints).
+    'css/modules/_buy-plan.css',
 
     filters='rcssmin',
     output='css/gen/core.%(version)s.css',

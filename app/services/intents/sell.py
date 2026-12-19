@@ -14,21 +14,19 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-"""Sell intents: the user decided to sell a position but has not sold it yet.
+"""Sell intents, the sell side of trade intents: the user decided to sell a position but has not sold it yet.
 
 The decision is recorded first (Decide to sell); the sale is recorded later as an ordinary SELL
 transaction, in one go or in several. Progress comes from the SELL transactions dated on or after the decision, so
 imports, edits and deletes of sales are picked up by the next resolve() with no extra code.
 
-Nothing here commits; the route commits. exit_watch.episodes imports this module, never the
-reverse. Datetimes are stored naive UTC.
+Shared helpers live in intents.core. Nothing here commits; the route commits. exit_watch.episodes
+imports this module, never the reverse. Datetimes are stored naive UTC.
 """
 
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Optional
-
-from sqlalchemy.exc import IntegrityError
 
 from app import db
 from app.models import (Company, CorporateAction, DestinationCheckpoint, ExitRuleTrigger, JournalEntry,
@@ -36,24 +34,22 @@ from app.models import (Company, CorporateAction, DestinationCheckpoint, ExitRul
 from app.models.portfolio import fifo_state_before, shares_held_on
 from app.models.sell_intent import (BLOCKER_LABELS, CANCELLED, FILLED, LIVE_STATUSES, OPEN, PARTIAL, REASON_KINDS,
                                     REASON_LABELS, REVIEW_DAYS, SUPERSEDED, VOID)
-from app.services.currency_service import CurrencyService
-from app.services.findings import MUST_EXIT, project_id_for
+from app.services.findings import MUST_EXIT
+from app.services.intents.core import (ALREADY_PENDING_MESSAGE, REOPEN_DAYS, IntentError, IntentSide, ago, close,
+                                       format_day, journal, last_split_after, live_any, money, parse_date,
+                                       parse_decimal, parse_int, parse_money, parse_text, pct_label, register,
+                                       review_label, review_on_from, save, side_for, split_factor_since,
+                                       transactions_for)
 from app.utils.financial_utils import get_historical_price
-from app.utils.time_utils import add_days, date, datetime, naive_utc, parse_date_to_date_object, timedelta
+from app.utils.time_utils import add_days, date, datetime, naive_utc, timedelta
 
-# A filled intent can re-open (its filling SELL was deleted) or ask about an over-target trim
-# for this many days after it closed.
-REOPEN_DAYS = 30
-MAX_PRICE = Decimal('10000000000')  # fits Numeric(14, 4)
+# The sell side's name for the shared error; routes and tests catch either.
+SellIntentError = IntentError
 
-ALREADY_PENDING_MESSAGE = 'A sell decision is already pending. Change it instead.'
 NOT_FOUND_MESSAGE = 'This sell decision is not pending any more.'
 NO_SHARES_MESSAGE = 'You held no shares on that date.'
 TAKEN_OVER_NOTE = 'Taken over for cash'
-
-
-class SellIntentError(ValueError):
-    """A sell-intent action that cannot be done; the message is shown to the user."""
+REPLACED_BUY_NOTE = 'Replaced by a decision to sell'
 
 
 @dataclass
@@ -95,33 +91,8 @@ class SellPending:
 
 # Formatting
 
-def format_day(value: date) -> str:
-    return f'{value.day} {value.strftime("%b %Y")}'
-
-
-def money(amount, currency: Optional[str]) -> Optional[str]:
-    """€42,240.00: the symbol before the amount, as on the rest of the Checkpoints page."""
-    if amount is None:
-        return None
-    currency = (currency or '').upper()
-    symbol = CurrencyService.get_currency_symbol(currency) if currency else ''
-    sign = '-' if Decimal(str(amount)) < 0 else ''
-    return f'{sign}{symbol}{abs(float(amount)):,.2f}'
-
-
-def _pct_label(value) -> str:
-    number = float(value)
-    return f'{number:.0f}%' if abs(number - round(number)) < 0.05 else f'{number:.1f}%'
-
-
 def target_label(intent: SellIntent) -> str:
-    return 'Full exit' if intent.full_exit else f'Trim {_pct_label(intent.target_pct)}'
-
-
-def _ago(days: int) -> str:
-    if days <= 0:
-        return 'today'
-    return '1 day ago' if days == 1 else f'{days} days ago'
+    return 'Full exit' if intent.full_exit else f'Trim {pct_label(intent.target_pct)}'
 
 
 # Queries
@@ -169,21 +140,6 @@ def is_over_target(intent: SellIntent) -> bool:
             and round(intent.sold_pct or 0, 2) > float(intent.target_pct))
 
 
-def _transactions_for(user_id: int, company_ids, types=('SELL', 'SPLIT')) -> dict:
-    """The given transaction types of the given companies, {company_id: [oldest first]}."""
-    out = {}
-    company_ids = list(company_ids or [])
-    if not company_ids:
-        return out
-    rows = (Transaction.query
-            .filter(Transaction.user_id == user_id, Transaction.company_id.in_(company_ids),
-                    Transaction.type.in_(types))
-            .order_by(Transaction.date, Transaction.id).all())
-    for row in rows:
-        out.setdefault(row.company_id, []).append(row)
-    return out
-
-
 # Progress
 
 def fraction_sold(sells: list) -> float:
@@ -205,32 +161,6 @@ def counted_sells(intent: SellIntent, sells: list, until: Optional[date] = None)
     """The SELLs that count for an intent: dated on or after decided_on (and before `until` if given)."""
     return [s for s in sells if s.type == 'SELL' and s.date >= intent.decided_on
             and (until is None or s.date < until)]
-
-
-def _split_ratio(txn: Transaction) -> Decimal:
-    """A SPLIT's ratio, read as _walk_fifo reads it."""
-    action = txn.corporate_action if txn.corporate_action_id else None
-    if action is not None and action.ratio is not None:
-        return Decimal(str(action.ratio))
-    return Decimal(str(txn.price_per_share or 1))
-
-
-def split_factor_since(user_id: int, company_id: int, since: date, transactions: Optional[list] = None) -> Decimal:
-    """Product of the split ratios of SPLITs dated after `since` (1 when none)."""
-    if transactions is None:
-        transactions = _transactions_for(user_id, [company_id], ('SPLIT',)).get(company_id, [])
-    factor = Decimal(1)
-    for txn in transactions:
-        if txn.type == 'SPLIT' and txn.date > since:
-            ratio = _split_ratio(txn)
-            if ratio > 0:
-                factor *= ratio
-    return factor
-
-
-def _last_split_after(transactions: list, since: date) -> Optional[date]:
-    days = [t.date for t in transactions if t.type == 'SPLIT' and t.date > since]
-    return days[-1] if days else None
 
 
 def pending_value_base(intent: SellIntent, position: Optional[PortfolioPosition]) -> Optional[Decimal]:
@@ -256,63 +186,6 @@ def pending_value_base(intent: SellIntent, position: Optional[PortfolioPosition]
 
 # Input
 
-def _decimal(value, label: str, required: bool = False) -> Optional[Decimal]:
-    if value is None or (isinstance(value, str) and not value.strip()):
-        if required:
-            raise SellIntentError(f'Enter the {label}.')
-        return None
-    if isinstance(value, bool):
-        raise SellIntentError(f'The {label} must be a number.')
-    try:
-        number = Decimal(str(value).strip())
-    except (InvalidOperation, ValueError):
-        raise SellIntentError(f'The {label} must be a number.')
-    if not number.is_finite():
-        raise SellIntentError(f'The {label} must be a number.')
-    return number
-
-
-def _money(value, label: str) -> Optional[Decimal]:
-    number = _decimal(value, label)
-    if number is None:
-        return None
-    if number <= 0 or number >= MAX_PRICE:
-        raise SellIntentError(f'The {label} must be above 0.')
-    if number.as_tuple().exponent < -4:
-        raise SellIntentError(f'The {label} can have at most 4 decimal places.')
-    return number
-
-
-def _date(value, label: str) -> Optional[date]:
-    if value is None or (isinstance(value, str) and not value.strip()):
-        return None
-    if not isinstance(value, str):
-        raise SellIntentError(f'The {label} must be a date (YYYY-MM-DD).')
-    parsed = parse_date_to_date_object(value.strip())
-    if parsed is None:
-        raise SellIntentError(f'The {label} must be a date (YYYY-MM-DD).')
-    return parsed
-
-
-def _int(value, label: str) -> Optional[int]:
-    if value is None or value == '':
-        return None
-    if isinstance(value, bool):
-        raise SellIntentError(f'Invalid {label}.')
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        raise SellIntentError(f'Invalid {label}.')
-
-
-def _text(value) -> Optional[str]:
-    if value is None:
-        return None
-    if not isinstance(value, str):
-        raise SellIntentError('Notes must be text.')
-    return value.strip() or None
-
-
 def _bool(value, default: bool) -> bool:
     if value is None:
         return default
@@ -328,10 +201,7 @@ def default_review_on(today: date) -> date:
 
 
 def _review_on(data: dict, today: date) -> date:
-    review_on = _date(data.get('review_on'), 'review date') or default_review_on(today)
-    if review_on < today:
-        raise SellIntentError('The review date cannot be in the past.')
-    return review_on
+    return review_on_from(data, today, REVIEW_DAYS)
 
 
 def _fill(intent: SellIntent, user_id: int, company: Company, position: PortfolioPosition,
@@ -342,12 +212,12 @@ def _fill(intent: SellIntent, user_id: int, company: Company, position: Portfoli
     full_exit = _bool(data.get('full_exit'), True)
     target_pct = None
     if not full_exit:
-        target_pct = _decimal(data.get('target_pct'), 'percentage to sell', required=True)
+        target_pct = parse_decimal(data.get('target_pct'), 'percentage to sell', required=True)
         if not (0 < target_pct < 100):
             raise SellIntentError('A trim sells more than 0% and less than 100%. For 100%, choose full exit.')
         target_pct = target_pct.quantize(Decimal('0.01'))
 
-    decided_on = _date(data.get('decided_on'), 'decision date') or today
+    decided_on = parse_date(data.get('decided_on'), 'decision date') or today
     if decided_on > today:
         raise SellIntentError('The decision date cannot be in the future.')
     if earliest is not None and decided_on < earliest:
@@ -361,21 +231,21 @@ def _fill(intent: SellIntent, user_id: int, company: Company, position: Portfoli
     reason_kind = data.get('reason_kind')
     if reason_kind not in REASON_KINDS:
         raise SellIntentError('Choose why you are selling.')
-    reason_note = _text(data.get('reason_note'))
+    reason_note = parse_text(data.get('reason_note'))
     if reason_kind == 'other' and not reason_note:
         raise SellIntentError('Say why you are selling.')
     trigger_id = checkpoint_id = None
     if reason_kind == 'exit_rule':
-        trigger_id = _exit_rule_trigger_id(user_id, company.id, _int(data.get('rule_id'), 'exit rule'))
+        trigger_id = _exit_rule_trigger_id(user_id, company.id, parse_int(data.get('rule_id'), 'exit rule'))
     elif reason_kind == 'checkpoint':
-        checkpoint_id = _checkpoint_id(user_id, company.id, _int(data.get('checkpoint_id'), 'checkpoint'))
+        checkpoint_id = _checkpoint_id(user_id, company.id, parse_int(data.get('checkpoint_id'), 'checkpoint'))
 
     review_on = _review_on(data, today)
 
-    decided_price = _money(data.get('decided_price'), 'price when decided')
+    decided_price = parse_money(data.get('decided_price'), 'price when decided')
     if decided_price is None:
         decided_price = _price_on(company, position, decided_on, today)
-    limit_price = _money(data.get('limit_price'), 'limit price')
+    limit_price = parse_money(data.get('limit_price'), 'limit price')
 
     intent.user_id = user_id
     intent.company_id = company.id
@@ -459,45 +329,21 @@ def _live(user_id: int, intent_id: int) -> SellIntent:
     return intent
 
 
-def _save(intent: SellIntent) -> SellIntent:
-    """Add and flush; the partial unique index refuses a second live intent (race, double submit)."""
-    try:
-        with db.session.begin_nested():
-            db.session.add(intent)
-            db.session.flush()
-    except IntegrityError:
-        raise SellIntentError(ALREADY_PENDING_MESSAGE)
-    return intent
-
-
-def _journal(user_id: int, company_id: int, title: str, reason: str) -> JournalEntry:
-    entry = JournalEntry(
-        user_id=user_id, company_id=company_id, project_id=project_id_for(user_id, company_id),
-        entry_type='observation', title=title[:200], content=reason, source='sell_intent',
-    )
-    db.session.add(entry)
-    db.session.flush()
-    return entry
-
-
-def _close(intent: SellIntent, status: str, now: datetime, note: Optional[str] = None) -> None:
-    intent.status = status
-    intent.closed_at = naive_utc(now)
-    if note is not None:
-        intent.close_note = note
-
-
 # Actions
 
 def create(user_id: int, company_id: int, data: dict, now: datetime) -> SellIntent:
     """Record a decision to sell. Raises LookupError for a company that is not the user's."""
     today = naive_utc(now).date()
     company, position = _held(user_id, company_id)
-    if company.id in live_for(user_id, [company.id]):
+    live = live_any(user_id, [company.id]).get(company.id)
+    if live is not None and live.side == 'sell':
         raise SellIntentError(ALREADY_PENDING_MESSAGE)
     intent = _fill(SellIntent(), user_id, company, position, data, today)
-    _save(intent)
-    _refresh(intent, position, _transactions_for(user_id, [company.id]).get(company.id, []), now)
+    if live is not None:  # a buy plan: deciding to sell ends it
+        side_for(live.side).replaced(live, now, REPLACED_BUY_NOTE)
+        db.session.flush()
+    save(intent)
+    _refresh(intent, position, transactions_for(user_id, [company.id]).get(company.id, []), now)
     return intent
 
 
@@ -526,36 +372,36 @@ def supersede(user_id: int, intent_id: int, data: dict, now: datetime) -> SellIn
                 earliest=old.decided_on if old.status in LIVE_STATUSES else None)
     new.supersedes_id = old.id
     if old.status in LIVE_STATUSES:
-        reason = _text(data.get('change_reason'))
+        reason = parse_text(data.get('change_reason'))
         if _smaller(old, new):
             if not reason:
                 raise SellIntentError('Say why you are selling less than you decided.')
-            entry = _journal(user_id, company.id, f'Reduced sell decision: {target_label(old)} to {target_label(new)}',
-                             reason)
+            entry = journal(user_id, company.id, f'Reduced sell decision: {target_label(old)} to {target_label(new)}',
+                            reason, 'sell_intent')
             old.close_entry_id = entry.id
-        sells = _transactions_for(user_id, [company.id]).get(company.id, [])
+        sells = transactions_for(user_id, [company.id]).get(company.id, [])
         # The old intent keeps the sales dated before the new decision; a sale that day is the new one's.
         old.sold_pct = round(fraction_sold(counted_sells(old, sells, until=new.decided_on)) * 100, 2)
-        _close(old, SUPERSEDED, now, reason)
+        close(old, SUPERSEDED, now, reason)
         db.session.flush()
-    _save(new)
-    _refresh(new, position, _transactions_for(user_id, [company.id]).get(company.id, []), now)
+    save(new)
+    _refresh(new, position, transactions_for(user_id, [company.id]).get(company.id, []), now)
     return new
 
 
 def cancel(user_id: int, intent_id: int, reason, now: datetime) -> SellIntent:
     """No longer selling. The reason is required and saved as a journal entry."""
     intent = _live(user_id, intent_id)
-    reason = _text(reason)
+    reason = parse_text(reason)
     if not reason:
         raise SellIntentError('Say why you are no longer selling.')
     position = PortfolioPosition.query.filter_by(user_id=user_id, company_id=intent.company_id).first()
-    _refresh(intent, position, _transactions_for(user_id, [intent.company_id]).get(intent.company_id, []), now)
+    _refresh(intent, position, transactions_for(user_id, [intent.company_id]).get(intent.company_id, []), now)
     if intent.status not in LIVE_STATUSES:
         raise SellIntentError(NOT_FOUND_MESSAGE)
-    entry = _journal(user_id, intent.company_id, 'Cancelled sell decision', reason)
+    entry = journal(user_id, intent.company_id, 'Cancelled sell decision', reason, 'sell_intent')
     intent.close_entry_id = entry.id
-    _close(intent, CANCELLED, now, reason)
+    close(intent, CANCELLED, now, reason)
     return intent
 
 
@@ -597,15 +443,15 @@ def _close_for_position(intent: SellIntent, now: datetime) -> None:
         action = db.session.get(CorporateAction, leg.corporate_action_id) if leg.corporate_action_id else None
         target = db.session.get(Company, action.target_company_id) if action and action.target_company_id else None
         if target is not None:
-            _close(intent, VOID, now,
+            close(intent, VOID, now,
                    f'Merged into {target.ticker_symbol}. Decide again on the new holding.')
         else:
-            _close(intent, FILLED, now, TAKEN_OVER_NOTE)
+            close(intent, FILLED, now, TAKEN_OVER_NOTE)
         return
     if intent.sold_pct and intent.sold_pct > 0:
-        _close(intent, FILLED, now)
+        close(intent, FILLED, now)
     else:
-        _close(intent, VOID, now, 'The position was closed without a sale.')
+        close(intent, VOID, now, 'The position was closed without a sale.')
 
 
 def _refresh(intent: SellIntent, position: Optional[PortfolioPosition], transactions: list, now: datetime) -> None:
@@ -620,8 +466,9 @@ def _refresh(intent: SellIntent, position: Optional[PortfolioPosition], transact
             return
         if not intent.full_exit and sold_pct >= float(intent.target_pct):
             return
-        # The filling sale was deleted or edited: re-open, unless another decision is live by now.
-        others = live_for(intent.user_id, [intent.company_id])
+        # The filling sale was deleted or edited: re-open, unless another decision (of either side,
+        # a buy plan included) is live by now: at most one live intent per company.
+        others = live_any(intent.user_id, [intent.company_id])
         if others and others[intent.company_id].id != intent.id:
             return
         intent.status = PARTIAL if sold_pct > 0 else OPEN
@@ -633,7 +480,7 @@ def _refresh(intent: SellIntent, position: Optional[PortfolioPosition], transact
         _close_for_position(intent, now)
         return
     if not intent.full_exit and sold_pct >= float(intent.target_pct):
-        _close(intent, FILLED, now)
+        close(intent, FILLED, now)
         return
     status = PARTIAL if sold_pct > 0 else OPEN
     if intent.status != status:
@@ -656,7 +503,7 @@ def resolve(user_id: int, now: datetime) -> bool:
     company_ids = {i.company_id for i in intents}
     positions = {p.company_id: p for p in PortfolioPosition.query.filter(
         PortfolioPosition.user_id == user_id, PortfolioPosition.company_id.in_(company_ids)).all()}
-    transactions = _transactions_for(user_id, company_ids)
+    transactions = transactions_for(user_id, company_ids)
     changed = False
     # Live ones first, so a filled one never re-opens over a live one.
     for intent in sorted(intents, key=lambda i: (i.status == FILLED, i.id)):
@@ -669,14 +516,6 @@ def resolve(user_id: int, now: datetime) -> bool:
 
 # View
 
-def _review_label(review_on: date, today: date) -> str:
-    if review_on == today:
-        return 'Review due today'
-    if review_on < today:
-        return f'Review overdue since {format_day(review_on)}'
-    return f'Review {format_day(review_on)}'
-
-
 def pending_view(intent: SellIntent, position: Optional[PortfolioPosition], transactions: list,
                  base_currency: str, today: date) -> SellPending:
     """The Sell pending block of a position card. transactions: the company's SELL and SPLIT rows."""
@@ -685,7 +524,7 @@ def pending_view(intent: SellIntent, position: Optional[PortfolioPosition], tran
     decided = Decimal(str(intent.decided_price)) / factor if intent.decided_price is not None else None
     limit = Decimal(str(intent.limit_price)) / factor if intent.limit_price is not None else None
     split_note = None
-    split_day = _last_split_after(transactions, intent.decided_on)
+    split_day = last_split_after(transactions, intent.decided_on)
     if decided is not None and factor != 1 and split_day is not None:
         split_note = f'{money(intent.decided_price, currency)} before the split on {split_day.day} {split_day.strftime("%b")}'
     current = Decimal(str(position.current_price)) if position and position.current_price is not None else None
@@ -703,9 +542,9 @@ def pending_view(intent: SellIntent, position: Optional[PortfolioPosition], tran
         intent_id=intent.id, status=intent.status, full_exit=intent.full_exit,
         target_pct=float(intent.target_pct) if intent.target_pct is not None else None,
         target_label=target_label(intent),
-        since_label=f'decided {format_day(intent.decided_on)} · {_ago(days)}',
+        since_label=f'decided {format_day(intent.decided_on)} · {ago(days)}',
         decided_on=intent.decided_on,
-        sold_pct=sold, sold_label=f'{_pct_label(sold)} sold',
+        sold_pct=sold, sold_label=f'{pct_label(sold)} sold',
         pending_value=money(value, base_currency) if value is not None else None,
         pending_value_base=value, base_currency=base_currency,
         decided_price=money(decided, currency), split_note=split_note,
@@ -716,7 +555,7 @@ def pending_view(intent: SellIntent, position: Optional[PortfolioPosition], tran
         reason_note=intent.reason_note,
         blocker_label=BLOCKER_LABELS.get(intent.blocker, intent.blocker) if intent.blocker else None,
         blocker_note=intent.blocker_note,
-        review_on=intent.review_on, review_label=_review_label(intent.review_on, today),
+        review_on=intent.review_on, review_label=review_label(intent.review_on, today),
         review_due=intent.status in LIVE_STATUSES and intent.review_on <= today,
         over_target=is_over_target(intent),
         limit_price_raw=f'{limit.normalize():f}' if limit is not None else None,
@@ -733,7 +572,7 @@ def views_for(user_id: int, positions: dict, today: date) -> dict:
         return {}
     user = db.session.get(User, user_id)
     base = (user.base_currency if user else None) or 'USD'
-    transactions = _transactions_for(user_id, intents)
+    transactions = transactions_for(user_id, intents)
     return {cid: pending_view(intent, positions.get(cid), transactions.get(cid, []), base, today)
             for cid, intent in intents.items()}
 
@@ -747,7 +586,7 @@ def buy_warning(intent: SellIntent, ticker: str) -> str:
 
 def _sold_now(user_id: int, intents: dict) -> dict:
     """{company_id: % sold}, computed fresh from the SELL transactions (nothing is saved)."""
-    transactions = _transactions_for(user_id, intents, ('SELL',))
+    transactions = transactions_for(user_id, intents, ('SELL',))
     return {company_id: round(fraction_sold(counted_sells(intent, transactions.get(company_id, []))) * 100, 2)
             for company_id, intent in intents.items()}
 
@@ -758,7 +597,7 @@ def company_summary(user_id: int, company_id: int) -> Optional[str]:
     if intent is None:
         return None
     sold = _sold_now(user_id, {company_id: intent})[company_id]
-    return f'{target_label(intent)} decided {format_day(intent.decided_on)} · {_pct_label(sold)} sold'
+    return f'{target_label(intent)} decided {format_day(intent.decided_on)} · {pct_label(sold)} sold'
 
 
 def transaction_notes(user_id: int) -> dict:
@@ -779,10 +618,24 @@ def transaction_notes(user_id: int) -> dict:
         company, position = companies.get(company_id), positions.get(company_id)
         sold = sold_by_company[company_id]
         shares = int(position.total_shares or 0) if position else 0
-        target = 'full exit' if intent.full_exit else f'trim {_pct_label(intent.target_pct)}'
+        target = 'full exit' if intent.full_exit else f'trim {pct_label(intent.target_pct)}'
         notes[company_id] = {
             'sell': (f'Part of your sell decision from {format_day(intent.decided_on)}: {target}, '
-                     f'{_pct_label(sold)} sold so far, {shares:,} {"share" if shares == 1 else "shares"} left.'),
+                     f'{pct_label(sold)} sold so far, {shares:,} {"share" if shares == 1 else "shares"} left.'),
             'buy': buy_warning(intent, company.ticker_symbol if company else ''),
         }
     return notes
+
+
+class SellSide(IntentSide):
+    side = 'sell'
+    review_days = REVIEW_DAYS
+
+    def resolve(self, user_id: int, now: datetime) -> bool:
+        return resolve(user_id, now)
+
+    def company_summary(self, user_id: int, company_id: int) -> Optional[str]:
+        return company_summary(user_id, company_id)
+
+
+SIDE = register(SellSide())

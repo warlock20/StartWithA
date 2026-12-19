@@ -25,7 +25,7 @@ import pytest
 from app import db
 from app.models import AIInsight, DestinationCheckpoint, JournalEntry, SellIntent, User
 from app.models.portfolio import PortfolioPosition, Transaction, update_portfolio_position_for_company
-from app.services import sell_intents
+from app.services.intents import sell as sell_intents
 from app.services.currency_service import CurrencyService
 from app.services.exit_watch import CONTEXT_TYPE
 from app.services.exit_watch import episodes
@@ -175,9 +175,9 @@ def test_card_shows_sell_pending_and_drops_the_coverage_nags(pro):
     assert '−7.1%' in html
     assert 'Blocker:' not in html
     assert 'What is stopping the sale' not in html
-    # The metric counts it
-    assert re.search(r'Sell pending</div>\s*<div class="portfolio-metric-value">1</div>\s*'
-                     r'<div class="portfolio-metric-subtext">€17,280.00 still to sell', html)
+    # The Pending trades metric counts it, on its selling line
+    assert re.search(r'Pending trades</div>\s*<div class="portfolio-metric-value">1</div>\s*'
+                     r'<div class="portfolio-metric-subtext">1 selling · €17,280.00 to sell', html)
     assert 'cp-tone-info' in html
 
 

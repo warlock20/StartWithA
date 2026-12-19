@@ -30,7 +30,7 @@ from app.models import AIInsight, ExitRuleTrigger, JournalEntry, PortfolioPositi
 from app.services.exit_watch import CONTEXT_TYPE, STATUS_RANK, ExitWatchError
 from app.services.findings import MUST_EXIT, project_id_for
 from app.services.position_coverage import exit_plan_stale_days
-from app.services.sell_intents import fraction_sold, live_for
+from app.services.intents.sell import fraction_sold, live_for
 from app.utils.time_utils import add_days, date, datetime, naive_utc, now_utc
 
 GRACE_DAYS = 14
@@ -196,7 +196,7 @@ def _apply_sales(episode: ExitRuleTrigger, sells: list, now: datetime) -> None:
     While the response is pending, ignored, selling or sold, the qualifying sales are those dated
     on or after the opening day: up to GRACE_DAYS later, or without an end once the episode was
     ever ignored or while it is selling. sold_pct is recomputed from all of them each time, split-safe
-    (sell_intents.fraction_sold). Only pending turns ignored, never selling. After a hold, any
+    (intents.sell.fraction_sold). Only pending turns ignored, never selling. After a hold, any
     later sale only sets sold_after_hold.
     """
     now_db = naive_utc(now)

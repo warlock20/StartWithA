@@ -26,9 +26,9 @@ from flask_login import current_user, login_required
 
 from app import db
 from app.portfolio import portfolio_bp
-from app.services import sell_intents as sell_intent_service
+from app.services.intents import sell as sell_intent_service
 from app.services.exit_watch import episodes as exit_episodes
-from app.services.sell_intents import SellIntentError
+from app.services.intents.sell import SellIntentError
 from app.utils.decorators import json_errors, require_feature
 from app.utils.response_utils import json_error, json_not_found, json_success
 from app.utils.time_utils import now_utc

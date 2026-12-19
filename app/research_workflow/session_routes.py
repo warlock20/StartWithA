@@ -33,6 +33,7 @@ from app.research_workflow import research_workflow_bp
 from app.utils.time_utils import now_utc, calculate_duration_minutes
 from app.utils.response_utils import json_success
 from app.services.ai import generate_text
+from app.services.intents import buy as buy_intents
 import logging
 
 logger = logging.getLogger(__name__)
@@ -125,6 +126,9 @@ def _apply_screening_kill(project, step_notes):
     project.decision_date = now_utc()
     project.completed_at = now_utc()
     project.kill_reason = f"Failed screening: {step_notes}"
+    # A pass closes any buy plan for the company: a watchlist project keeps researching, and can
+    # fail screening while its plan waits for the target
+    buy_intents.on_research_decision(project, None, {}, now_utc())
 
 
 @research_workflow_bp.route('/projects/<int:project_id>/sessions/<int:session_id>/complete-checklist', methods=['POST'])

@@ -44,7 +44,8 @@ from app.constants import (
 )
 from app.services.portfolio_intelligence import get_thesis_reality_check, get_return_target
 from app.services.exit_watch import episodes as exit_episodes
-from app.services import sell_intents
+from app.services.intents import core as intents_core
+from app.services.intents import sell as sell_intents
 from app.services.exit_watch import view as exit_watch_view
 from app.services.portfolio_alerts import PortfolioAlertsService
 from app.services.position_coverage import coverage_rows
@@ -656,7 +657,7 @@ def intelligence_hub():
     # Sell intents, then exit-rule episodes (they read the intents), committing only on a change,
     # so the joinedloads below stay loaded
     now = now_utc()
-    changed = sell_intents.resolve(current_user.id, now)
+    changed = intents_core.resolve(current_user.id, now)
     if exit_episodes.resolve(current_user.id, now) or changed:
         db.session.commit()
 
