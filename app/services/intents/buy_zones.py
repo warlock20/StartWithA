@@ -149,8 +149,11 @@ def apply_fetch(intent: BuyIntent, metrics: Optional[dict], now: datetime) -> st
             episode.best_value = min(Decimal(str(episode.best_value)), value)
             if (episode.response == NOT_NOW and episode.not_now_value is not None
                     and value < Decimal(str(episode.not_now_value)) * (1 - REASK_PCT / 100)):
+                # Asked again: the old no no longer stands (its journal entry keeps it), so an answer
+                # given now, a purchase included, is never overruled by it in a later episode
                 episode.response = PENDING
                 episode.responded_at = None
+                episode.not_now_value = None
         elif episode is not None:
             episode.last_value = value
             if value > limit * (1 + RAN_AWAY_PCT / 100):

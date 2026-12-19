@@ -273,7 +273,8 @@ def test_needs_action_edit_plan_opens_the_positions_tab(pro):
     assert f'/portfolio/checkpoints?tab=positions&amp;edit_plan={cid}#cp-card-{cid}' in html
 
 
-def test_summary_page_offers_no_new_plan_once_its_own_has_closed(pro):
+def test_summary_page_offers_a_new_plan_once_its_own_has_closed(pro):
+    """Decide to add is only on held positions: for any company the summary page is a way to a new plan."""
     client, uid, cid = pro
     project = _make_project(uid, cid)
     project.decision = 'invest'
@@ -282,8 +283,21 @@ def test_summary_page_offers_no_new_plan_once_its_own_has_closed(pro):
     buy.cancel(uid, intent.id, 'Changed my mind', NOW)
     db.session.commit()
     html = client.get(f'/research/workflow/projects/{project.id}/summary').get_data(as_text=True)
-    assert 'id="summaryBuyPlan"' not in html
-    assert 'The buy plan from this research was cancelled' in html
+    assert 'id="summaryBuyPlan"' in html
+    assert 'The buy plan from this research was cancelled' in html and 'Enter a target below' in html
+    # Saving Invest again with no target starts nothing; with one, a new plan from this research
+    response = client.post(f'/research/workflow/projects/{project.id}/save-decision',
+                           data={'decision': 'invest', 'decision_notes': 'Still a buy'},
+                           headers={'Content-Type': 'application/x-www-form-urlencoded'})
+    assert response.status_code == 200, response.get_data(as_text=True)
+    assert buy.live_for(uid, [cid]) == {}
+    response = client.post(f'/research/workflow/projects/{project.id}/save-decision',
+                           data={'decision': 'invest', 'target': '6000',
+                                 'tranches': '[{"amount": "6000", "limit": "8.00"}]'},
+                           headers={'Content-Type': 'application/x-www-form-urlencoded'})
+    assert response.status_code == 200, response.get_data(as_text=True)
+    new = buy.live_for(uid, [cid])[cid]
+    assert new.id != intent.id and new.research_project_id == project.id
 
 
 def test_core_users_get_no_plan_screens(pro):

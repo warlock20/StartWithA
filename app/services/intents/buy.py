@@ -1321,12 +1321,17 @@ def last_for_project(user_id: int, project_id: int) -> Optional[BuyIntent]:
 
 
 def closed_note(intent: BuyIntent) -> str:
-    """Why the summary page offers no sizing step: this research's plan has ended."""
+    """The summary page's line above the sizing step when this research's plan has ended.
+
+    The sizing step is offered again: Decide to add exists only for held companies, so for one not
+    held this is the only way to a new plan. It stays optional, so saving the decision again with
+    the target left empty starts nothing.
+    """
     how = {FILLED: 'was bought in full', CANCELLED: 'was cancelled', SUPERSEDED: 'was replaced',
            VOID: 'was voided'}.get(intent.status, 'has ended')
     day = format_day(intent.closed_at.date()) if intent.closed_at else format_day(intent.decided_on)
-    return (f'The buy plan from this research {how} on {day}. Saving the decision again does not start '
-            'a new one: use Decide to add on the Checkpoints page.')
+    return (f'The buy plan from this research {how} on {day}. Enter a target below to start a new one; '
+            'leave it empty and saving the decision starts nothing.')
 
 
 def on_research_closed(project, note: str, now: datetime) -> None:

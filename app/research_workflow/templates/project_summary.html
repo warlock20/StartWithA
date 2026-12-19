@@ -240,10 +240,9 @@
         {% if buy_plan.watchlist_closes %}
         <p class="bp-pass-note" data-bp-watchlist-note hidden>Moving to the watchlist closes this research's buy plan for {{ buy_plan.sizing.ticker }}: nothing of it is bought yet. Set a target with an amount on the watchlist to plan again.</p>
         {% endif %}
-        {% elif buy_plan.closed_note %}
-        <p class="bp-muted" data-bp-closed>{{ buy_plan.closed_note }}</p>
         {% else %}
         <div data-bp-invest-only{% if project.decision != 'invest' %} hidden{% endif %}>
+            {% if buy_plan.closed_note %}<p class="bp-muted" data-bp-closed>{{ buy_plan.closed_note }}</p>{% endif %}
             <p class="bp-note">Enter a target and saving creates your buy plan; leave it empty to save the decision alone. Each tranche with a max price is checked every night, and the plan shows on the Checkpoints page once you hold shares.</p>
             {% set sizing = buy_plan.sizing %}
             {% include 'buy_plan/_sizing.html' %}

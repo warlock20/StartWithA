@@ -261,3 +261,25 @@ def test_a_purchase_into_the_tranche_answers_it_and_not_now_carries_over(plan):
     reopened = BuyZoneEpisode.query.filter(BuyZoneEpisode.closed_at.is_(None)).one()
     assert reopened.response == 'not_now'
     assert buy_zones.alerting(user.id) == []
+
+
+def test_a_purchase_after_being_asked_again_is_not_overruled_by_the_old_not_now(plan):
+    user, company, intent = plan
+    _buy(user, company, '5040', '8.40')  # tranche 1 full
+    db.session.commit()
+    _check({'HLG.DE': _metrics(8.4)})
+    episode = BuyZoneEpisode.query.one()
+    buy_zones.not_now(user.id, episode.id, 'Waiting for Q4', NOW)
+    db.session.commit()
+    _check({'HLG.DE': _metrics(7.95)})  # 5.4% below the Not now: asked again
+    db.session.refresh(episode)
+    assert episode.response == 'pending' and episode.not_now_value is None
+    _buy(user, company, '2100', '7.95')  # the answer this time: part of tranche 2
+    buy.resolve(user.id, NOW)
+    db.session.commit()
+    db.session.refresh(episode)
+    assert episode.response == 'bought' and episode.close_reason == 'bought'
+    _check({'HLG.DE': _metrics(8.0)})  # in the zone again, above 7.98: the old no must not come back
+    reopened = BuyZoneEpisode.query.filter(BuyZoneEpisode.closed_at.is_(None)).one()
+    assert reopened.response == 'pending'
+    assert [e.id for e in buy_zones.alerting(user.id)] == [reopened.id]

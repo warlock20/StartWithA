@@ -129,7 +129,7 @@ def project_summary(project_id):
             # A pass closes any live plan; a move to the watchlist only this research's, while nothing is bought
             'pass_closes': live is not None,
             'watchlist_closes': from_here and not live.filled_pct and project.decision != 'watchlist',
-            # This research's plan has ended: saving the decision again must not start another
+            # This research's plan has ended: said above the (optional) sizing step, offered again
             'closed_note': buy_intents.closed_note(own) if live is None and own is not None else None,
             'sizing': buy_intents.sizing_context(
                 current_user.id, project.company_id, today, 'summaryBuyPlan',
