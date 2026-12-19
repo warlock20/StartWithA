@@ -147,6 +147,16 @@ def overshoot_buy_intent(intent_id):
     return _run(action, 'Target raised' if (_body() or {}).get('raise') is True else 'Target kept')
 
 
+@portfolio_bp.route('/buy-intents/<int:intent_id>/zone-answered', methods=['POST'])
+@login_required
+@require_feature('portfolio_intelligence')
+@json_errors
+def zone_answered_buy_intent(intent_id):
+    """Yes, a purchase that went to another tranche was the answer to the buy zone. Asked again 5% lower."""
+    return _run(lambda body, now: _intent_data(
+        buy_intent_service.answer_zone(current_user.id, intent_id, now)), 'Saved', 'Buy zone')
+
+
 @portfolio_bp.route('/buy-zones/<int:episode_id>/not-now', methods=['POST'])
 @login_required
 @require_feature('portfolio_intelligence')

@@ -142,6 +142,34 @@ def test_buy_zone_item_and_not_now(pro):
     assert 'In your buy zone' not in _page(client)
 
 
+def test_buy_zone_item_asks_whether_a_purchase_elsewhere_was_the_answer(pro):
+    client, uid, cid = pro
+    intent_id = _create(client, cid).get_json()['data']['intent_id']
+    tranche = IntentTranche.query.filter_by(intent_id=intent_id, seq=2).one()
+    episode = BuyZoneEpisode(user_id=uid, company_id=cid, intent_id=intent_id, tranche_id=tranche.id,
+                             opened_at=NOW, limit_value=Decimal('8.5'), value_at_open=Decimal('8.4'),
+                             best_value=Decimal('8.4'), last_value=Decimal('8.4'), response='pending')
+    db.session.add(episode)
+    db.session.add(Transaction(
+        user_id=uid, company_id=cid, type='BUY', date=TODAY, quantity=500, currency='EUR',
+        price_per_share=Decimal('8.4'), price_per_share_base=Decimal('8.4'), exchange_rate=Decimal('1'),
+        fees=Decimal('0'), fees_base=Decimal('0')))
+    db.session.commit()
+    html = _page(client)
+    assert 'In your buy zone' in html
+    assert 'so it went to tranche 1, not this one. Was that your answer to this buy zone?' in html
+    assert f'/portfolio/buy-intents/{intent_id}/zone-answered' in html
+    assert 'Yes, that was my answer' in html
+    response = _post(client, f'/portfolio/buy-intents/{intent_id}/zone-answered', {})
+    assert response.status_code == 200, response.get_json()
+    db.session.expire_all()
+    episode = db.session.get(BuyZoneEpisode, episode.id)
+    assert episode.response == 'bought' and episode.closed_at is None
+    assert 'In your buy zone' not in _page(client)
+    response = _post(client, f'/portfolio/buy-intents/{intent_id}/zone-answered', {})
+    assert response.status_code == 400  # nothing waits for an answer any more
+
+
 def test_review_and_overshoot_items(pro):
     client, uid, cid = pro
     intent_id = _create(client, cid, target='2000', tranches=[{'amount': '2000'}],

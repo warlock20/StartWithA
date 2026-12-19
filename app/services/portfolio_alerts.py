@@ -482,6 +482,10 @@ class PortfolioAlertsService:
                 notes.append(f'{alert.research_note} Thesis still holds?')
                 actions.append(ItemAction('Thesis holds', 'post', 'portfolio.still_building_buy_intent',
                                           {'intent_id': alert.intent.id}))
+            if alert.elsewhere:
+                notes.append(alert.elsewhere)
+                actions.append(ItemAction('Yes, that was my answer', 'post', 'portfolio.zone_answered_buy_intent',
+                                          {'intent_id': alert.intent.id}))
             if alert.cash_short:
                 notes.append(alert.cash_short)
             actions += [not_now, self._edit_plan_action(company.id)]

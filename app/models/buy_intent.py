@@ -113,7 +113,8 @@ class BuyZoneEpisode(db.Model):
     """One stretch of closes at or below a tranche's limit, like ExitRuleTrigger for exit rules.
 
     The response records what the user did: bought, not_now (with a journal entry), ignored after
-    the grace days, or ran_away (the close rose clear of the limit while still pending).
+    the grace days, or ran_away (the close rose clear of the limit while still pending). Bought on
+    an open episode means the user confirmed that a purchase into another tranche was the answer.
     best_value is the lowest close seen while open, so a missed pitch shows how low it went.
     """
     __tablename__ = 'buy_zone_episode'
@@ -132,6 +133,9 @@ class BuyZoneEpisode(db.Model):
     responded_at = db.Column(db.DateTime, nullable=True)
     not_now_value = db.Column(db.Numeric(24, 4), nullable=True)  # the close the user said no at
     not_now_entry_id = db.Column(db.Integer, db.ForeignKey('journal_entry.id', ondelete='SET NULL'), nullable=True)
+    # "Yes, that was my answer": a purchase for the plan that went to another tranche answered the zone
+    answered_value = db.Column(db.Numeric(24, 4), nullable=True)  # the close it was confirmed at
+    answered_at = db.Column(db.DateTime, nullable=True)
     closed_at = db.Column(db.DateTime, nullable=True)
     close_reason = db.Column(db.String(20), nullable=True)  # bought, left_zone, intent_closed, tranche_changed
     created_at = db.Column(db.DateTime, default=now_utc)

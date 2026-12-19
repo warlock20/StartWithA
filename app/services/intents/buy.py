@@ -424,7 +424,6 @@ def resolve(user_id: int, now: datetime) -> bool:
                .order_by(BuyIntent.id).all())
     changed = False
     bought_on = {}  # tranche id -> the dates of the purchases poured into it
-    plan_bought_on = {}  # intent id -> the dates of all the plan's counted purchases
     if intents:
         ctx = _context(user_id, intents)
         transactions = ctx.transactions
@@ -437,14 +436,13 @@ def resolve(user_id: int, now: datetime) -> bool:
                               base, tolerance, now, ctx.changes)
             for tranche_id, parts in result.parts.items():
                 bought_on[tranche_id] = [part.txn.date for part in parts]
-            plan_bought_on[intent.id] = [t.date for t in counted_buys(intent, transactions.get(intent.company_id, []))]
             db.session.flush()
             after = (intent.status, intent.filled_pct, intent.closed_at,
                      [(t.status, Decimal(str(t.filled_base)), Decimal(str(t.within_plan_base))) for t in rows])
             before = (before[0], before[1], before[2],
                       [(s, Decimal(str(f)), Decimal(str(w))) for s, f, w in before[3]])
             changed = changed or before != after
-    return buy_zones.resolve(user_id, now, bought_on, plan_bought_on) or changed
+    return buy_zones.resolve(user_id, now, bought_on) or changed
 
 
 # Actions
@@ -691,6 +689,25 @@ def still_building(user_id: int, intent_id: int, data: dict, now: datetime) -> B
     data = data if isinstance(data, dict) else {}
     intent.review_on = review_on_from(data, naive_utc(now).date(), REVIEW_DAYS)
     intent.last_reviewed_at = naive_utc(now)
+    return intent
+
+
+def answer_zone(user_id: int, intent_id: int, now: datetime) -> BuyIntent:
+    """Yes to "Was that your answer?": a purchase for the plan went to another tranche (tranches
+    fill in order) and answered its buy-zone alert. Every alerting episode of the plan with such a
+    purchase is answered; they stay open, and are asked about again REASK_PCT lower."""
+    intent = _live(user_id, intent_id)
+    episodes = [e for e in buy_zones.alerting(user_id) if e.intent_id == intent.id]
+    if not episodes:
+        raise IntentError(buy_zones.NOT_FOUND_MESSAGE)
+    ctx = _context(user_id, [intent])
+    base, tolerance = _base_currency(user_id), tolerance_pct(user_id)
+    answered = [e for e in episodes if _bought_since(intent, ctx, base, tolerance, e)[0] > 0]
+    if not answered:
+        raise IntentError('Nothing was bought for this plan since the price reached the limit.')
+    for episode in answered:
+        buy_zones.answer(episode, now)
+    db.session.flush()
     return intent
 
 
@@ -1048,6 +1065,28 @@ class ZoneAlert:
     need: Decimal  # still to buy in these tranches, reporting currency
     cash_short: Optional[str]  # "Cash €2,000; these tranches need €15,000." or None
     research_note: Optional[str]  # "Research from 3 Dec 2025." when old, else None
+    elsewhere: Optional[str] = None  # "You bought €4,200 on 18 Dec …: was that your answer?" or None
+
+
+def _bought_since(intent: BuyIntent, ctx: Context, base: str, tolerance: Decimal, episode: BuyZoneEpisode) -> tuple:
+    """(money, last day, tranche seqs) of the plan's purchases that could have answered `episode`:
+    dated on or after the day it opened and after the day it was last answered. Its own tranche's
+    purchases close it, so these went to other tranches."""
+    rows = ctx.tranches.get(intent.id, [])
+    result = pour(intent, rows, ctx.transactions.get(intent.company_id, []), ctx.episodes, base, tolerance,
+                  ctx.changes)
+    since = episode.opened_at.date()
+    answered = episode.answered_at.date() if episode.answered_at else None
+    seqs = {t.id: t.seq for t in rows}
+    total, last, into = Decimal(0), None, set()
+    for tranche_id, parts in result.parts.items():
+        for part in parts:
+            day = part.txn.date
+            if day >= since and (answered is None or day > answered):
+                total += part.amount
+                last = day if last is None else max(last, day)
+                into.add(seqs[tranche_id])
+    return total, last, sorted(into)
 
 
 def zone_alerts(user_id: int, today: date) -> list:
@@ -1066,6 +1105,9 @@ def zone_alerts(user_id: int, today: date) -> list:
         if project_ids else {}
     user = db.session.get(User, user_id)
     cash = Decimal(str(user.cash_balance)) if user is not None and user.cash_balance is not None else None
+    live = [i for i in intents.values() if i.status in LIVE_STATUSES]
+    ctx = _context(user_id, live) if live else None
+    base_currency, tolerance = _base_currency(user_id), tolerance_pct(user_id)
     out = []
     for intent_id, group in by_intent.items():
         intent = intents.get(intent_id)
@@ -1107,7 +1149,17 @@ def zone_alerts(user_id: int, today: date) -> list:
             seen = max(project.decision_date, intent.last_reviewed_at or project.decision_date)
             if (today - seen.date()).days > OLD_RESEARCH_DAYS:
                 research_note = f'Research from {format_day(project.decision_date.date())}.'
-        out.append(ZoneAlert(intent, company, group, title, ' · '.join(parts), need, cash_short, research_note))
+        elsewhere = None
+        earliest = min(group, key=lambda e: (e.opened_at, e.id))
+        bought, last, into = _bought_since(intent, ctx, base_currency, tolerance, earliest)
+        if bought > 0:
+            where = (f'tranche {into[0]}' if len(into) == 1
+                     else 'tranches ' + ', '.join(str(n) for n in into[:-1]) + f' and {into[-1]}')
+            elsewhere = (f'Since the price got here you bought {money(bought, base, 0)} for this plan, last on '
+                         f'{format_day(last)}. Tranches fill in order, so it went to {where}, not '
+                         f'{"this one" if len(group) == 1 else "these"}. Was that your answer to this buy zone?')
+        out.append(ZoneAlert(intent, company, group, title, ' · '.join(parts), need, cash_short, research_note,
+                             elsewhere))
     out.sort(key=lambda a: min(e.opened_at for e in a.episodes))
     return out
 

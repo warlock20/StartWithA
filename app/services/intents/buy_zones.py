@@ -21,8 +21,9 @@ hands the fetch to apply_fetch for every live buy intent of that ticker. A close
 tranche's limit opens an episode; resolve() records a purchase (bought) and the grace period
 (ignored); not_now() records the user's no. An episode closes when the close rises clear of the
 limit (ran_away while still pending), on a purchase into its own tranche, or when the plan
-changes. A purchase for the plan that lands in another tranche answers the episode (bought) but
-leaves it open, so the next close in the zone does not ask again.
+changes. A purchase for the plan that lands in another tranche does not answer it by itself:
+tranches fill in order, so the alert asks whether that purchase was the answer, and answer()
+records the yes (bought, still open, asked again REASK_PCT lower).
 
 Uses the models and intents.core only, so intents.buy can import it. Nothing here commits.
 """
@@ -154,6 +155,11 @@ def apply_fetch(intent: BuyIntent, metrics: Optional[dict], now: datetime) -> st
                 episode.response = PENDING
                 episode.responded_at = None
                 episode.not_now_value = None
+            elif (episode.response == BOUGHT and episode.answered_value is not None
+                    and value < Decimal(str(episode.answered_value)) * (1 - REASK_PCT / 100)):
+                # A purchase elsewhere was the answer at a higher close; the tranche is still to buy
+                episode.response = PENDING
+                episode.responded_at = None
         elif episode is not None:
             episode.last_value = value
             if value > limit * (1 + RAN_AWAY_PCT / 100):
@@ -184,22 +190,17 @@ def _carry_not_now(new: BuyZoneEpisode, tranche_id: int, value: Decimal, when: d
 
 # Resolve
 
-def resolve(user_id: int, now: datetime, bought_on: dict, plan_bought_on: Optional[dict] = None) -> bool:
+def resolve(user_id: int, now: datetime, bought_on: dict) -> bool:
     """Bought and ignored, from the purchases and the clock; closes episodes of closed plans.
 
-    bought_on: {tranche id: dates of the purchases poured into that tranche}; plan_bought_on:
-    {intent id: dates of all the plan's counted purchases} (both from intents.buy.resolve). A
-    purchase on or after the day an episode opened answers it:
-    - a purchase into the episode's own tranche answers and closes it, whatever the response. The
-      next close in the zone opens a new episode for what is left of the tranche (a Not now carries
-      over, see _carry_not_now).
-    - while the alert waits for an answer (pending or ignored), any other purchase for the plan
-      answers it too: tranches fill in order, so a purchase made for this zone often lands in an
-      earlier tranche that is not full yet (an at-market first tranche, say). The episode stays
-      open, answered, so the zone is not asked about again while the price stays in it.
-    - after Not now, a top-up of another tranche keeps the user's no.
+    bought_on: {tranche id: dates of the purchases poured into that tranche} (from
+    intents.buy.resolve). A purchase into the episode's own tranche on or after the day it opened
+    answers and closes it, whatever the response. The next close in the zone opens a new episode
+    for what is left of the tranche (a Not now carries over, see _carry_not_now).
+
+    A purchase into another tranche answers nothing here: the user says whether it was the answer
+    (intents.buy.zone_alerts asks, answer() records it), and after Not now it keeps the user's no.
     """
-    plan_bought_on = plan_bought_on or {}
     episodes = BuyZoneEpisode.query.filter(BuyZoneEpisode.user_id == user_id,
                                            BuyZoneEpisode.closed_at.is_(None)).all()
     if not episodes:
@@ -213,8 +214,6 @@ def resolve(user_id: int, now: datetime, bought_on: dict, plan_bought_on: Option
         tranche = tranches.get(episode.tranche_id)
         opened_on = episode.opened_at.date()
         into_tranche = intent is not None and any(day >= opened_on for day in bought_on.get(episode.tranche_id, []))
-        for_plan = (intent is not None and episode.response in ALERTING
-                    and any(day >= opened_on for day in plan_bought_on.get(episode.intent_id, [])))
         if into_tranche:
             if episode.response != BOUGHT:
                 episode.response = BOUGHT
@@ -226,10 +225,6 @@ def resolve(user_id: int, now: datetime, bought_on: dict, plan_bought_on: Option
             changed = True
         elif tranche is None or tranche.status in (SKIPPED, T_FILLED):
             _close(episode, 'tranche_changed', now)
-            changed = True
-        elif for_plan:
-            episode.response = BOUGHT  # answered; open until its tranche gets a purchase or the price leaves
-            episode.responded_at = when
             changed = True
         elif episode.response == PENDING and when - episode.opened_at >= timedelta(days=GRACE_DAYS):
             episode.response = IGNORED
@@ -269,6 +264,16 @@ def not_now(user_id: int, episode_id: int, reason, now: datetime) -> BuyZoneEpis
     episode.not_now_value = value
     episode.not_now_entry_id = entry.id
     return episode
+
+
+def answer(episode: BuyZoneEpisode, now: datetime) -> None:
+    """Yes, a purchase for the plan that went to another tranche was the answer to this zone: bought,
+    still open until its tranche gets a purchase or the price leaves, asked again REASK_PCT lower."""
+    when = naive_utc(now)
+    episode.response = BOUGHT
+    episode.responded_at = when
+    episode.answered_value = episode.last_value if episode.last_value is not None else episode.value_at_open
+    episode.answered_at = when
 
 
 def zone_since_label(episode: BuyZoneEpisode) -> str:

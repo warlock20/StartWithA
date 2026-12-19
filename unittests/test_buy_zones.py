@@ -203,22 +203,52 @@ def _buy(user, company, amount_eur, price, on=None):
     db.session.flush()
 
 
-def test_a_purchase_into_an_earlier_tranche_answers_a_pending_alert(plan):
-    """Tranches fill in order: a purchase made for tranche 2's zone lands in the at-market tranche 1."""
+def test_a_purchase_into_an_earlier_tranche_is_asked_about_not_taken_as_the_answer(plan):
+    """Tranches fill in order: a purchase made for tranche 2's zone may land in the at-market tranche 1,
+    or may be a top-up for another reason. The alert asks which."""
     user, company, intent = plan
     _check({'HLG.DE': _metrics(8.4)})
+    episode = BuyZoneEpisode.query.one()
     _buy(user, company, '4200', '8.40')  # all of it into tranche 1, none reaches tranche 2
     buy.resolve(user.id, NOW)
-    episode = BuyZoneEpisode.query.one()
-    assert episode.response == 'bought' and episode.closed_at is None  # answered, still in the zone
-    assert buy_zones.alerting(user.id) == []
+    assert episode.response == 'pending' and [e.id for e in buy_zones.alerting(user.id)] == [episode.id]
+    [alert] = buy.zone_alerts(user.id, TODAY)
+    assert alert.elsewhere == ('Since the price got here you bought €4,200 for this plan, last on '
+                               f'{buy_zones.format_day(TODAY)}. Tranches fill in order, so it went to tranche 1, '
+                               'not this one. Was that your answer to this buy zone?')
+
+    buy.answer_zone(user.id, intent.id, NOW)
     db.session.commit()
-    _check({'HLG.DE': _metrics(8.3)})  # the next night, still in the zone: not asked again
-    assert BuyZoneEpisode.query.count() == 1 and buy_zones.alerting(user.id) == []
-    _buy(user, company, '3000', '8.30')  # €800 tops up tranche 1, €2,200 reaches tranche 2
+    db.session.refresh(episode)
+    assert episode.response == 'bought' and episode.closed_at is None  # answered, still in the zone
+    assert episode.answered_value == Decimal('8.4')
+    assert buy_zones.alerting(user.id) == [] and buy.zone_alerts(user.id, TODAY) == []
+    _check({'HLG.DE': _metrics(8.0)})  # 4.8% lower: not asked again yet
+    assert buy_zones.alerting(user.id) == []
+    _check({'HLG.DE': _metrics(7.95)})  # 5.4% below the close it was answered at: the tranche is still to buy
+    db.session.refresh(episode)
+    assert episode.response == 'pending' and episode.closed_at is None
+    [alert] = buy.zone_alerts(user.id, TODAY)
+    assert alert.elsewhere is None  # the purchase already answered once is not asked about again
+    with pytest.raises(IntentError, match='Nothing was bought'):
+        buy.answer_zone(user.id, intent.id, NOW)
+
+    _buy(user, company, '3000', '7.95')  # €800 tops up tranche 1, the rest reaches tranche 2
     buy.resolve(user.id, NOW)
     db.session.refresh(episode)
-    assert episode.close_reason == 'bought'
+    assert episode.response == 'bought' and episode.close_reason == 'bought'
+
+
+def test_answering_needs_a_purchase_since_the_zone_opened(plan):
+    user, company, intent = plan
+    _buy(user, company, '4200', '8.40', on=TODAY - timedelta(days=3))  # before the price got here
+    db.session.commit()
+    _check({'HLG.DE': _metrics(8.4)})
+    [alert] = buy.zone_alerts(user.id, TODAY)
+    assert alert.elsewhere is None
+    with pytest.raises(IntentError, match='Nothing was bought'):
+        buy.answer_zone(user.id, intent.id, NOW)
+    assert BuyZoneEpisode.query.one().response == 'pending'
 
 
 def test_an_answered_alert_asks_again_after_the_price_left_the_zone(plan):
@@ -226,6 +256,7 @@ def test_an_answered_alert_asks_again_after_the_price_left_the_zone(plan):
     _check({'HLG.DE': _metrics(8.4)})
     _buy(user, company, '4200', '8.40')
     buy.resolve(user.id, NOW)
+    buy.answer_zone(user.id, intent.id, NOW)
     db.session.commit()
     _check({'HLG.DE': _metrics(9.0)})  # ran clear of the limit
     episode = BuyZoneEpisode.query.one()
