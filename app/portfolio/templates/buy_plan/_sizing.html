@@ -3,7 +3,7 @@
 <div class="bp-sizing" id="{{ sizing.dom_id }}" data-bp-sizing
      data-price="{{ sizing.price if sizing.price is not none else '' }}"
      data-price-url="{{ sizing.price_url or '' }}"
-     data-portfolio="{{ sizing.portfolio_value }}"
+     data-portfolio="{{ sizing.portfolio_value }}" data-held="{{ sizing.held }}"
      data-base-symbol="{{ sizing.base_symbol }}" data-symbol="{{ sizing.currency_symbol }}" data-currency="{{ sizing.currency }}"
      data-max="{{ sizing.max_tranches }}" data-rows="{{ sizing.rows|tojson|forceescape }}">
     <div class="bp-head">How much, and at what price</div>

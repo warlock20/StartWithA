@@ -47,6 +47,13 @@ class CurrencyService:
 
         # European - Euro
         '.DE': 'EUR',        # Germany (XETRA)
+        '.F': 'EUR',         # Germany (Frankfurt)
+        '.BE': 'EUR',        # Germany (Berlin)
+        '.DU': 'EUR',        # Germany (Düsseldorf)
+        '.HM': 'EUR',        # Germany (Hamburg)
+        '.HA': 'EUR',        # Germany (Hanover)
+        '.MU': 'EUR',        # Germany (Munich)
+        '.SG': 'EUR',        # Germany (Stuttgart)
         '.PA': 'EUR',        # France (Euronext Paris)
         '.AS': 'EUR',        # Netherlands (Amsterdam)
         '.BR': 'EUR',        # Belgium (Brussels)

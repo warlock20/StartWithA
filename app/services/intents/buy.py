@@ -149,15 +149,31 @@ def _tranches_input(raw) -> list:
     return raw
 
 
-def parse_plan(data: dict, currency: str, portfolio_total: Decimal) -> tuple:
-    """(target, [(amount, limit or None)]) from the sizing step. The tranches must add up to the target."""
+def held_value(user_id: int, company_id: int) -> Decimal:
+    """What the shares of the company already held are worth today, in the reporting currency."""
+    position = PortfolioPosition.query.filter_by(user_id=user_id, company_id=company_id).first()
+    if position is None or not position.is_active:
+        return Decimal(0)
+    value = position.current_value_base if position.current_value_base is not None else position.current_value
+    return Decimal(str(value)) if value is not None else Decimal(0)
+
+
+def parse_plan(data: dict, currency: str, portfolio_total: Decimal, held: Decimal = Decimal(0)) -> tuple:
+    """(target, [(amount, limit or None)]) from the sizing step. The tranches must add up to the target.
+
+    A percentage is the position's weight after buying: the target is that share of the portfolio
+    less what is already held (held is part of portfolio_total, and buying from cash leaves it the same).
+    """
     pct = parse_decimal(data.get('target_pct'), 'percentage of the portfolio')
     if pct is not None:
         if not (0 < pct <= 100):
             raise IntentError('The percentage of the portfolio must be above 0 and at most 100.')
         if portfolio_total <= 0:
             raise IntentError('Your portfolio has no value yet. Enter the target as an amount.')
-        target = (portfolio_total * pct / 100).quantize(CENT)
+        target = (portfolio_total * pct / 100 - held).quantize(CENT)
+        if held > 0 and target <= 0:
+            raise IntentError(f'You already hold {money(held, currency, 0)}, '
+                              f'{held / portfolio_total * 100:.1f}% of the portfolio: at or above {pct.normalize():f}%.')
         if target <= 0:
             raise IntentError('That percentage is less than one cent.')
     else:
@@ -509,7 +525,7 @@ def create(user_id: int, company_id: int, data: dict, now: datetime, project=Non
     metric = data.get('limit_metric') or 'price'
     if metric not in LIMIT_METRICS:
         raise IntentError('Unknown limit.')
-    target, tranches = parse_plan(data, base, portfolio_value(user_id))
+    target, tranches = parse_plan(data, base, portfolio_value(user_id), held_value(user_id, company.id))
     decided_on = parse_date(data.get('decided_on'), 'decision date') or today
     if decided_on > today:
         raise IntentError('The decision date cannot be in the future.')
@@ -1233,12 +1249,13 @@ def sizing_context(user_id: int, company_id: int, today: date, dom_id: str, pric
     if position is not None and position.current_price is not None and (position.currency or '').upper() == currency:
         price = float(position.current_price)
     total = portfolio_value(user_id)
+    held = held_value(user_id, company.id)
     return {
         'dom_id': dom_id, 'company_id': company.id, 'ticker': company.ticker_symbol or company.name,
         'base': base, 'base_symbol': CurrencyService.get_currency_symbol(base),
         'currency': currency, 'currency_symbol': CurrencyService.get_currency_symbol(currency),
         'price': price, 'price_url': price_url, 'portfolio_value': float(total),
-        'portfolio_label': money(total, base, 0), 'today': today.isoformat(),
+        'portfolio_label': money(total, base, 0), 'held': float(held), 'today': today.isoformat(),
         'review_on': (today + timedelta(days=REVIEW_DAYS)).isoformat(), 'review_days': REVIEW_DAYS,
         'rows': preset or [{'amount': '', 'limit': ''}], 'max_tranches': MAX_TRANCHES,
         'reasons': [(k, REASON_LABELS[k]) for k in REASON_KINDS if k != 'research_invest'],
