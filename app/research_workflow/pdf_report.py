@@ -188,9 +188,6 @@ def _build_overview_html(project):
     if project.decision_date:
         parts.append(f'<tr><td><strong>Decision Date</strong></td><td>{project.decision_date.strftime("%Y-%m-%d")}</td></tr>')
 
-    hours = round(project.total_hours_spent or 0, 1)
-    parts.append(f'<tr><td><strong>Time Invested</strong></td><td>{hours} hours</td></tr>')
-
     completed = len(project.completed_steps or [])
     total = project.step_count
     parts.append(f'<tr><td><strong>Steps Completed</strong></td><td>{completed} of {total}</td></tr>')
@@ -243,10 +240,6 @@ def _build_step_html(project, step_index, step):
     parts.append(f'<h2>Step {step_index + 1}: {step_name}</h2>')
 
     meta_items = [f'Type: {_esc(step_type)}']
-    time_spent = (project.time_per_step or {}).get(str(step_index), 0)
-    if time_spent:
-        meta_items.append(f'Time: {round(time_spent)} min')
-
     is_completed = step_index in (project.completed_steps or [])
     meta_items.append(f'Status: {"Completed" if is_completed else "Not completed"}')
     parts.append(f'<p class="step-meta">{" &middot; ".join(meta_items)}</p>')

@@ -177,8 +177,10 @@
                 <div class="summary-stats-title">Project Stats</div>
                 <div class="summary-stats-grid">
                     <div>
-                        <div class="summary-stat-value">{{ project.total_hours_spent|round(1) }}</div>
-                        <div class="summary-stat-label">Hours</div>
+                        <div class="summary-stat-value">
+                            {{ project.created_at.strftime('%m/%d') if project.created_at else '-' }}
+                        </div>
+                        <div class="summary-stat-label">Started</div>
                     </div>
                     <div>
                         <div class="summary-stat-value">{{ project.completed_steps|length }}</div>

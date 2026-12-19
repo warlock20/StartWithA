@@ -188,9 +188,6 @@ def template_list():
     # Get statistics for the dashboard
     total_projects = current_user.research_projects.count()
     active_projects = current_user.research_projects.filter_by(status='active').count()
-    total_research_hours = db.session.query(
-        db.func.sum(ResearchProject.total_hours_spent)
-    ).filter_by(user_id=current_user.id).scalar() or 0
 
     # Check for intelligent routing context
     company_id = request.args.get('company_id', type=int)
@@ -234,7 +231,6 @@ def template_list():
                           pagination=pagination,
                           total_projects=total_projects,
                           active_projects=active_projects,
-                          total_research_hours=round(total_research_hours, 1),
                           context=context)
 
 

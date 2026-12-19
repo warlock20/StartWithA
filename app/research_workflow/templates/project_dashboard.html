@@ -186,11 +186,7 @@
                             <div class="d-flex justify-content-between align-items-center">
                                 <div>
                                     <p class="fw-semibold text-muted mb-1">Step {{ loop.index }}: {{ step.name }}</p>
-                                    {% if project.time_per_step and project.time_per_step[step_index|string] %}
-                                    <p class="text-muted small mb-0">Completed • {{ project.time_per_step[step_index|string] }} min</p>
-                                    {% else %}
                                     <p class="text-muted small mb-0">Completed</p>
-                                    {% endif %}
                                 </div>
                                 <div class="d-flex gap-2">
                                     {% if step.type == 'checklist' and checklist_analyses and checklist_analyses[step_index] %}
