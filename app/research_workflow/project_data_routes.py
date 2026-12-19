@@ -126,8 +126,8 @@ def project_summary(project_id):
         from_here = live is not None and live.research_project_id == project.id
         buy_plan = {
             'live_summary': buy_intents.company_summary(current_user.id, project.company_id) if live else None,
-            # Only this research's plan closes on a pass, and on a move to the watchlist while nothing is bought
-            'pass_closes': from_here,
+            # A pass closes any live plan; a move to the watchlist only this research's, while nothing is bought
+            'pass_closes': live is not None,
             'watchlist_closes': from_here and not live.filled_pct and project.decision != 'watchlist',
             # This research's plan has ended: saving the decision again must not start another
             'closed_note': buy_intents.closed_note(own) if live is None and own is not None else None,

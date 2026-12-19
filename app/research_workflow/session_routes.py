@@ -111,7 +111,7 @@ def _apply_screening_kill(project, step_notes):
     project.decision_date = now_utc()
     project.completed_at = now_utc()
     project.kill_reason = f"Failed screening: {step_notes}"
-    # A pass closes the buy plan this research made: a watchlist project keeps researching, and can
+    # A pass closes any buy plan for the company: a watchlist project keeps researching, and can
     # fail screening while its plan waits for the target
     buy_intents.on_research_decision(project, None, {}, now_utc())
 

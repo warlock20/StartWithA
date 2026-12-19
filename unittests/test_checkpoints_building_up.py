@@ -186,7 +186,8 @@ def test_summary_page_shows_the_sizing_step(pro):
     assert 'id="summaryBuyPlan"' in html and 'saving creates your buy plan' in html
 
 
-def test_summary_page_warns_only_about_closing_its_own_plan(pro):
+def test_summary_page_warns_which_plan_a_save_closes(pro):
+    """Pass closes any live plan; Watchlist only this research's, while nothing is bought."""
     client, uid, cid = pro
     project = _make_project(uid, cid)
     project.decision = 'invest'
@@ -199,7 +200,7 @@ def test_summary_page_warns_only_about_closing_its_own_plan(pro):
     db.session.commit()
     html = client.get(f'/research/workflow/projects/{project.id}/summary').get_data(as_text=True)
     assert 'Buy plan:' in html
-    assert '<p class="bp-pass-note" data-bp-pass-note' not in html and 'data-bp-watchlist-note hidden>' not in html
+    assert '<p class="bp-pass-note" data-bp-pass-note' in html and 'data-bp-watchlist-note hidden>' not in html
 
 
 def _watch_project(uid, cid):

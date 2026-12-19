@@ -663,7 +663,7 @@ def mark_too_hard(project_id):
             if project.company and not project.company.sector_id:
                 project.company.sector_id = sector.id
 
-        buy_intents.on_research_decision(project, None, {}, now_utc())  # a pass closes the buy plan this research made
+        buy_intents.on_research_decision(project, None, {}, now_utc())  # a pass closes any buy plan
         db.session.commit()
 
         log_research_activity(

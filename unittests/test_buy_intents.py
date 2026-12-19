@@ -530,15 +530,21 @@ def test_research_pass_closes_this_projects_plan(investor):
     assert intent.status == 'cancelled' and intent.close_note == 'Too much debt'
 
 
-def test_research_pass_leaves_a_plan_made_elsewhere(investor):
-    """A Decide to add plan is the user's own decision: a research pass or failed screening does not end it."""
+def test_research_pass_closes_a_plan_made_elsewhere(investor):
+    """Research results come first: a pass also ends a Decide to add plan."""
     user, company = investor
     manual = buy.create(user.id, company.id, _plan(), NOW)
     project = _make_project(user.id, company.id)
-    project.decision = 'pass'
+    project.decision, project.decision_notes = 'pass', 'Too much debt'
     buy.on_research_decision(project, None, {}, NOW)
-    _apply_screening_kill(project, 'Debt covenant breach')
-    assert manual.status == 'open'
+    assert manual.status == 'cancelled' and manual.close_note == 'Too much debt'
+
+
+def test_a_failed_screening_closes_a_plan_made_elsewhere(investor):
+    user, company = investor
+    manual = buy.create(user.id, company.id, _plan(), NOW)
+    _apply_screening_kill(_make_project(user.id, company.id), 'Debt covenant breach')
+    assert manual.status == 'cancelled'
 
 
 def test_core_resolve_runs_both_sides(investor):

@@ -1237,16 +1237,17 @@ def on_research_decision(project, previous_decision: Optional[str], data: dict, 
     """Keep the company's buy plan in step with a research decision.
 
     invest with a sizing step: a plan (replacing a waiting plan from this project). watchlist with a
-    target and an amount: one tranche of that amount at the target. Only the plan this project made
-    is ever closed, and a part-bought one only by a pass:
-    - pass closes it;
+    target and an amount: one tranche of that amount at the target.
+    - pass closes any live buy plan for the company, Decide to add plans included: research results
+      come first. The user can decide to add again later;
     - watchlist with the amount field left empty, or moved to the watchlist from another decision
-      by a form without an amount field (the summary page), closes it while nothing is bought. Once
-      part bought it stays live with its own limits: Stop here or Cancel plan ends it;
+      by a form without an amount field (the summary page), closes the plan this project made while
+      nothing is bought. Once part bought it stays live with its own limits: Stop here or Cancel
+      plan ends it;
     - re-saving watchlist without an amount field leaves it as it is, following the target.
-    A plan from elsewhere (Decide to add, another project) is never replaced or closed by research:
-    Edit plan changes it. can_create: False for users without buy plans (portfolio_intelligence);
-    only closing happens.
+    Apart from a pass, a plan from elsewhere (Decide to add, another project) is never replaced or
+    closed by research: Edit plan changes it. can_create: False for users without buy plans
+    (portfolio_intelligence); only closing happens.
     """
     if not project.company_id:
         return None
@@ -1263,7 +1264,7 @@ def on_research_decision(project, previous_decision: Optional[str], data: dict, 
             close_for_research(live_buy, CANCELLED, note, now)
 
     if decision == 'pass':
-        if from_here:
+        if live_buy is not None:
             close_for_research(live_buy, CANCELLED, project.decision_notes or 'Research decided pass', now)
         return None
     if decision == 'invest':

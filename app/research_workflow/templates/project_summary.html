@@ -235,7 +235,7 @@
             or <a href="{{ url_for('companies.company_detail', company_id=project.company_id) }}">the company page</a>.
         </div>
         {% if buy_plan.pass_closes %}
-        <p class="bp-pass-note" data-bp-pass-note{% if project.decision != 'pass' %} hidden{% endif %}>Passing closes this research's buy plan for {{ buy_plan.sizing.ticker }}. Your notes become its close note.</p>
+        <p class="bp-pass-note" data-bp-pass-note{% if project.decision != 'pass' %} hidden{% endif %}>Passing closes the buy plan for {{ buy_plan.sizing.ticker }}. Your notes become its close note.</p>
         {% endif %}
         {% if buy_plan.watchlist_closes %}
         <p class="bp-pass-note" data-bp-watchlist-note hidden>Moving to the watchlist closes this research's buy plan for {{ buy_plan.sizing.ticker }}: nothing of it is bought yet. Set a target with an amount on the watchlist to plan again.</p>
