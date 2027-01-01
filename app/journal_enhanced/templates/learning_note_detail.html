@@ -36,10 +36,10 @@
 
             <div class="card-body">
                 <!-- Source Attribution -->
-                {% if note.source_author %}
+                {% if note.source_author or note.source_detail %}
                 <div class="mb-4">
-                    <strong class="text-primary fs-5">{{ note.source_author }}</strong>
-                    {% if note.source_detail %}<span class="text-muted"> - <em>{{ note.source_detail }}</em></span>{% endif %}
+                    {% if note.source_author %}<strong class="text-primary fs-5">{{ note.source_author }}</strong>{% endif %}
+                    {% if note.source_detail %}<span class="text-muted">{{ ' - ' if note.source_author }}<em>{{ note.source_detail }}</em></span>{% endif %}
                 </div>
                 {% endif %}
 
@@ -95,7 +95,7 @@
                     <span class="badge bg-success">{{ note.knowledge_type|replace('_', ' ')|title }}</span>
                     {% endif %}
                     {% if note.category %}
-                    <span class="badge bg-secondary">{{ note.category|replace('_', ' ')|title }}</span>
+                    <span class="badge bg-secondary">{{ note.category|label_text }}</span>
                     {% endif %}
                     {% if note.importance %}
                     <span class="badge bg-warning text-dark">Importance: {{ note.importance }}/10</span>

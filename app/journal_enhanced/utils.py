@@ -15,12 +15,11 @@
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, date
+from datetime import date
 from app import db
 from app.models import (JournalEntry, ThesisEvolution, LearningNote,
                        Company, MistakeLog)
 import re
-from collections import Counter
 from sqlalchemy import String, func, literal, select, text, union_all
 from app.utils.time_utils import now_utc
 
@@ -74,128 +73,6 @@ def get_related_entries(entry, limit=5):
                 break
     
     return unique_related
-
-def search_journal(user_id, query, filters=None):
-    """
-    Enhanced search for journal entries with knowledge hub filters.
-    """
-    # Base query
-    search = JournalEntry.query.filter_by(user_id=user_id, is_archived=False)
-
-    # Text search in content, title, key_insight
-    if query:
-        search_pattern = f'%{query}%'
-        search = search.filter(
-            db.or_(
-                JournalEntry.content.ilike(search_pattern),
-                JournalEntry.title.ilike(search_pattern),
-                JournalEntry.key_insight.ilike(search_pattern),
-            )
-        )
-
-    # Apply filters
-    if filters:
-        if filters.get('company_id'):
-            search = search.filter_by(company_id=filters['company_id'])
-
-        if filters.get('entry_type'):
-            search = search.filter_by(entry_type=filters['entry_type'])
-
-        if filters.get('sentiment'):
-            search = search.filter_by(sentiment=filters['sentiment'])
-
-        if filters.get('starred_only'):
-            search = search.filter_by(is_starred=True)
-
-        if filters.get('reviewed_only'):
-            search = search.filter(JournalEntry.last_reviewed.isnot(None))
-
-        # Creation date filters
-        if filters.get('date_from'):
-            search = search.filter(JournalEntry.created_at >= filters['date_from'])
-
-        if filters.get('date_to'):
-            search = search.filter(JournalEntry.created_at <= filters['date_to'])
-
-        # Review date filters (knowledge hub specific)
-        if filters.get('review_date_from'):
-            search = search.filter(JournalEntry.last_reviewed >= filters['review_date_from'])
-
-        if filters.get('review_date_to'):
-            search = search.filter(JournalEntry.last_reviewed <= filters['review_date_to'])
-
-    # Get initial results
-    initial_results = search.order_by(JournalEntry.created_at.desc()).all()
-
-    # Apply tag filtering in Python (PostgreSQL compatibility)
-    if filters and filters.get('tags'):
-        filtered_results = []
-        for entry in initial_results:
-            if entry.tags and all(tag in entry.tags for tag in filters['tags']):
-                filtered_results.append(entry)
-        return filtered_results
-
-    return initial_results
-
-def get_all_user_tags(user_id):
-    """
-    Get all unique tags used by a user, sorted by frequency.
-    """
-    # Get all entries with tags
-    entries_with_tags = JournalEntry.query.filter(
-        JournalEntry.user_id == user_id,
-        JournalEntry.tags.isnot(None)
-    ).all()
-
-    # Collect all tags
-    tag_counter = Counter()
-    for entry in entries_with_tags:
-        if entry.tags:
-            tag_counter.update(entry.tags)
-
-    # Return tags sorted by frequency (most common first)
-    return [tag for tag, count in tag_counter.most_common()]
-
-def get_journal_statistics(user_id):
-    """
-    Get statistics about journal usage.
-    """
-    total_entries = JournalEntry.query.filter_by(user_id=user_id).count()
-    
-    # Entries by type
-    type_counts = db.session.query(
-        JournalEntry.entry_type,
-        db.func.count(JournalEntry.id)
-    ).filter_by(user_id=user_id).group_by(JournalEntry.entry_type).all()
-    
-    # Most used tags
-    all_tags = []
-    entries_with_tags = JournalEntry.query.filter_by(user_id=user_id).filter(
-        JournalEntry.tags.isnot(None)
-    ).all()
-    for entry in entries_with_tags:
-        if entry.tags:
-            all_tags.extend(entry.tags)
-    
-    tag_counts = Counter(all_tags).most_common(10)
-    
-    # Recent activity
-    last_7_days = now_utc() - timedelta(days=7)
-    recent_entries = JournalEntry.query.filter(
-        JournalEntry.user_id == user_id,
-        JournalEntry.created_at >= last_7_days
-    ).count()
-    
-    # Learning notes stats
-    total_lessons = LearningNote.query.filter_by(user_id=user_id).count()
-
-    return {
-        'total_entries': total_entries,
-        'type_counts': dict(type_counts),
-        'top_tags': tag_counts,
-        'recent_entries': recent_entries,
-        'total_lessons': total_lessons,
-    }
 
 # ---------------------------------------------------------------------------
 # Knowledge Hub: company-centric reads over research (JournalEntry), wisdom

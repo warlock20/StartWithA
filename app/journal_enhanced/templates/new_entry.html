@@ -26,15 +26,6 @@
             <div class="action-card-body">
                 {# form_data re-fills the form after a validation error (empty on a fresh form) #}
                 {% set form_data = form_data or {} %}
-                {% set entry_type_options = [
-                    ('observation', 'Observation'), ('question', 'Question'), ('insight', 'Insight'),
-                    ('lesson_learned', 'Lesson Learned'), ('market_thought', 'Market Thought'),
-                    ('meeting_notes', 'Meeting Notes'), ('earnings_reaction', 'Earnings Reaction'),
-                    ('news_analysis', 'News Analysis'), ('accounting_note', 'Accounting Note'),
-                    ('finance_tip', 'Finance Tip'), ('industry_analysis', 'Industry Analysis'),
-                    ('custom', 'Custom'),
-                ] %}
-                {% set posted_entry_type = form_data.get('entry_type', '') %}
                 <form method="POST" action="{{ url_for('journal_enhanced.new_entry') }}" enctype="multipart/form-data" id="journalEntryForm">
                     {% if return_url %}
                     <input type="hidden" name="return_url" value="{{ return_url }}">
@@ -65,20 +56,6 @@
                         <small class="text-muted" id="categoryHint"></small>
                     </div>
 
-                    <!-- Template Selector -->
-                    {% if templates %}
-                    <div class="mb-4 cat-block cat-research">
-                        <label class="form-label fw-bold">Use Template (Optional):</label>
-                        <div class="d-flex flex-wrap gap-2">
-                            {% for template in templates[:4] %}
-                            <button type="button" class="btn btn-outline-primary btn-sm"
-                                onclick="loadTemplate({{ template.id }}, {{ template.entry_type|tojson }}, {{ template.prompts|tojson }}, {{ template.example_content|tojson }})">
-                                <i class="bi bi-file-text"></i> {{ template.name }}
-                            </button>
-                            {% endfor %}
-                        </div>
-                    </div>
-                    {% endif %}
                         <!-- Basic Info -->
                         <div class="row mb-3">
                             <div class="col-md-8">
@@ -88,19 +65,8 @@
                                     placeholder="Optional - summarize your entry">
                             </div>
                             <div class="col-md-4 cat-block cat-research">
-                                <label for="entry_type" class="form-label">Entry Type</label>
-                                <select class="form-select" id="entry_type" name="entry_type" onchange="toggleCustomEntryType()">
-                                    {% for value, label in entry_type_options %}
-                                    <option value="{{ value }}" {{ 'selected' if posted_entry_type == value }}>{{ label }}</option>
-                                    {% endfor %}
-                                    {% if posted_entry_type and posted_entry_type not in entry_type_options|map('first') %}
-                                    {# A type set by a template, e.g. must_exit #}
-                                    <option value="{{ posted_entry_type }}" selected>{{ posted_entry_type|replace('_', ' ')|title }}</option>
-                                    {% endif %}
-                                </select>
-                                <input type="text" class="form-control mt-2" id="custom_entry_type" name="custom_entry_type"
-                                       value="{{ form_data.get('custom_entry_type', '') }}"
-                                       placeholder="Enter custom type" style="display: none;">
+                                <label for="entry_type_button" class="form-label">Entry Type</label>
+                                <div id="entry-type-mount"></div>
                             </div>
                         </div>
 
@@ -123,7 +89,7 @@
                                     </div>
                                 </div>
                             </div>
-                            <div class="col-md-6 cat-block cat-research" id="sourceField">
+                            <div class="col-md-6 cat-block cat-research">
                                 <label for="source" class="form-label">Source</label>
                                 <input type="text" class="form-control" id="source" name="source"
                                     value="{{ form_data.get('source', '') }}"
@@ -147,59 +113,6 @@
                             <small class="text-muted">Enter hashtags with # for easy searching</small>
                         </div>
 
-                        <!-- Sentiment and Conviction (shown for all research entry types, as in edit_entry) -->
-                        <div class="row mb-3 cat-block cat-research">
-                            <div class="col-md-6">
-                                <label for="sentiment" class="form-label">Sentiment</label>
-                                <select class="form-select" id="sentiment" name="sentiment">
-                                    <option value="">Select sentiment</option>
-                                    {% for value in ('bullish', 'neutral', 'bearish', 'uncertain') %}
-                                    <option value="{{ value }}" {{ 'selected' if form_data.get('sentiment') == value }}>{{ value|title }}</option>
-                                    {% endfor %}
-                                </select>
-                            </div>
-                            <div class="col-md-6">
-                                <label for="conviction" class="form-label">Conviction Level (1-10)</label>
-                                <input type="number" class="form-control" id="conviction" name="conviction"
-                                    value="{{ form_data.get('conviction', '') }}"
-                                    min="1" max="10" placeholder="How confident are you?">
-                            </div>
-                        </div>
-
-                        <!-- Template Prompts (shown when template selected) -->
-                        <div id="templatePrompts" class="mb-3" style="display: none;">
-                            <div class="alert alert-info">
-                                <h6>Template Prompts:</h6>
-                                <ul id="promptsList" class="mb-0"></ul>
-                            </div>
-                        </div>
-
-                        <!-- Advanced Fields (for Observation type only) -->
-                        <div id="advancedFields" class="cat-block cat-research">
-                            <!-- Key Insight -->
-                            <div class="mb-3">
-                                <label for="key_insight" class="form-label">Key Insight</label>
-                                <input type="text" class="form-control" id="key_insight" name="key_insight"
-                                    value="{{ form_data.get('key_insight', '') }}"
-                                    placeholder="What's the main takeaway?">
-                            </div>
-
-
-                            <!-- Action Items and Questions -->
-                            <div class="row mb-3">
-                                <div class="col-md-6">
-                                    <label for="action_items" class="form-label">Action Items</label>
-                                    <textarea class="form-control" id="action_items" name="action_items" rows="3"
-                                        placeholder="One per line">{{ form_data.get('action_items', '') }}</textarea>
-                                </div>
-                                <div class="col-md-6">
-                                    <label for="questions_raised" class="form-label">Questions Raised</label>
-                                    <textarea class="form-control" id="questions_raised" name="questions_raised" rows="3"
-                                        placeholder="One per line">{{ form_data.get('questions_raised', '') }}</textarea>
-                                </div>
-                            </div>
-                        </div>
-
                         <!-- File Attachments -->
                         <div class="mb-3 cat-block cat-research">
                             <label for="attachments" class="form-label">Attachments</label>
@@ -218,94 +131,21 @@
                                     placeholder="What is the timeless principle or insight?"></textarea>
                             </div>
 
-                            <div class="row mb-3">
-                                <div class="col-md-4">
-                                    <label for="note_category" class="form-label">Category</label>
-                                    <select class="form-select" id="note_category" name="note_category"
-                                            onchange="toggleCustomNoteCategory()">
-                                        <option value="valuation">Valuation</option>
-                                        <option value="business_quality">Business Quality</option>
-                                        <option value="management">Management</option>
-                                        <option value="psychology">Psychology</option>
-                                        <option value="macro">Macro</option>
-                                        <option value="accounting">Accounting</option>
-                                        <option value="portfolio">Portfolio Management</option>
-                                        <option value="mistake">Mistake</option>
-                                        <option value="custom">Custom</option>
-                                    </select>
-                                    <input type="text" class="form-control mt-2" id="custom_note_category"
-                                           name="custom_note_category" placeholder="Enter custom category"
-                                           style="display: none;">
-                                </div>
-                                <div class="col-md-4">
-                                    <label for="knowledge_type" class="form-label">Knowledge Type</label>
-                                    <select class="form-select" id="knowledge_type" name="knowledge_type">
-                                        <option value="principle">Principle</option>
-                                        <option value="framework">Framework</option>
-                                        <option value="heuristic">Heuristic</option>
-                                        <option value="fact">Fact</option>
-                                        <option value="technique">Technique</option>
-                                    </select>
-                                </div>
-                                <div class="col-md-4">
-                                    <label for="importance" class="form-label">Importance (1-10)</label>
-                                    <input type="number" class="form-control" id="importance" name="importance"
-                                           min="1" max="10" value="5">
-                                </div>
-                            </div>
-
                             <div class="mb-3">
-                                <label for="context" class="form-label">Context</label>
-                                <textarea class="form-control" id="context" name="context" rows="2"
-                                    placeholder="When and where does this apply?"></textarea>
-                            </div>
-
-                            <div class="mb-3">
-                                <label for="how_to_apply" class="form-label">How to Apply</label>
-                                <textarea class="form-control" id="how_to_apply" name="how_to_apply" rows="2"
-                                    placeholder="How do you put this into practice?"></textarea>
-                            </div>
-
-                            <div class="mb-3">
-                                <label for="examples" class="form-label">Examples</label>
-                                <textarea class="form-control" id="examples" name="examples" rows="3"
-                                    placeholder="One per line"></textarea>
-                            </div>
-
-                            <div class="row mb-3">
-                                <div class="col-md-4">
-                                    <label for="source_type" class="form-label">Source Type</label>
-                                    <select class="form-select" id="source_type" name="source_type">
-                                        <option value="">-- Select --</option>
-                                        <option value="book">Book</option>
-                                        <option value="article">Article</option>
-                                        <option value="interview">Interview</option>
-                                        <option value="letter">Shareholder Letter</option>
-                                        <option value="podcast">Podcast</option>
-                                        <option value="experience">Personal Experience</option>
-                                    </select>
-                                </div>
-                                <div class="col-md-4">
-                                    <label for="source_author" class="form-label">Author / Investor</label>
-                                    <input type="text" class="form-control" id="source_author" name="source_author"
-                                           placeholder="e.g., Warren Buffett">
-                                </div>
-                                <div class="col-md-4">
-                                    <label for="source_date" class="form-label">Source Date</label>
-                                    <input type="date" class="form-control" id="source_date" name="source_date">
-                                </div>
+                                <label for="note_category_button" class="form-label">Category</label>
+                                <div id="note-category-mount"></div>
                             </div>
 
                             <div class="row mb-3">
                                 <div class="col-md-6">
-                                    <label for="source_detail" class="form-label">Source Detail</label>
+                                    <label for="source_detail" class="form-label">Source</label>
                                     <input type="text" class="form-control" id="source_detail" name="source_detail"
-                                           placeholder="e.g., The Intelligent Investor, Ch. 8">
+                                           maxlength="200" placeholder="e.g., The Intelligent Investor, Ch. 8">
                                 </div>
                                 <div class="col-md-6">
-                                    <label for="source_url" class="form-label">Source URL</label>
+                                    <label for="source_url" class="form-label">Source Link</label>
                                     <input type="url" class="form-control" id="source_url" name="source_url"
-                                           placeholder="https://...">
+                                           maxlength="500" placeholder="https://...">
                                 </div>
                             </div>
 
@@ -328,16 +168,8 @@
 
                             <div class="row mb-3">
                                 <div class="col-md-3">
-                                    <label for="mistake_type" class="form-label">Mistake Type</label>
-                                    <select class="form-select" id="mistake_type" name="mistake_type">
-                                        <option value="analysis_error">Analysis Error</option>
-                                        <option value="emotional_decision">Emotional Decision</option>
-                                        <option value="process_failure">Process Failure</option>
-                                        <option value="information_gap">Information Gap</option>
-                                        <option value="timing">Timing</option>
-                                        <option value="position_sizing">Position Sizing</option>
-                                        <option value="thesis_drift">Thesis Drift</option>
-                                    </select>
+                                    <label for="mistake_type_button" class="form-label">Mistake Type</label>
+                                    <div id="mistake-type-mount"></div>
                                 </div>
                                 <div class="col-md-3">
                                     <label for="severity" class="form-label">Severity (1-10)</label>
@@ -409,6 +241,7 @@
 {% block scripts %}
 {{ super() }}
 <script defer src="{{ url_for('static', filename='js/dist/company-search.bundle.js') }}"></script>
+<script defer src="{{ url_for('static', filename='js/dist/label-picker.bundle.js') }}"></script>
 <script>
     // Initialize Hashtag Autocomplete React island
     // Deferred bundles execute after parsing but before DOMContentLoaded,
@@ -422,7 +255,57 @@
                 className: 'form-control'
             });
         }
+        if (window.initLabelPicker) {
+            {% set entry_type = form_data.get('entry_type') or 'observation' %}
+            window.initLabelPicker('entry-type-mount', {
+                kind: 'entry_type', name: 'entry_type', inputId: 'entry_type',
+                initialValue: resumed.entry_type || {{ entry_type|tojson }},
+                initialLabel: resumed.entry_type_label || {{ entry_type|label_text|tojson }}
+            });
+            window.initLabelPicker('note-category-mount', {
+                kind: 'wisdom_category', name: 'note_category', inputId: 'note_category'
+            });
+            window.initLabelPicker('mistake-type-mount', {
+                kind: 'mistake_type', name: 'mistake_type', inputId: 'mistake_type',
+                initialValue: 'analysis_error', initialLabel: 'Analysis Error'
+            });
+        }
     });
+
+    // A research note is kept as a draft in this browser until it is saved
+    const DRAFT_KEY = 'journal_draft';
+    // What was typed before a validation error sent the form back
+    let initialContent = {{ form_data.get('content', '')|tojson }};
+    let resumed = {};
+    const draft = initialContent ? null : JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null');
+    if (draft) {
+        if (confirm('Resume your previous draft?')) {
+            resumed = draft;
+            initialContent = draft.content || '';
+            document.getElementById('title').value = draft.title || '';
+            if (draft.company_id) {
+                document.getElementById('company_id').value = draft.company_id;
+                document.getElementById('companyDisplayInfo').textContent = draft.company_name || '';
+                document.getElementById('selectedCompanyInfo').style.display = 'block';
+                document.getElementById('clearCompanyBtn').style.display = 'inline-block';
+            }
+        } else {
+            localStorage.removeItem(DRAFT_KEY);
+        }
+    }
+
+    let submitting = false;
+    function saveDraft(content) {
+        if (submitting) return;
+        localStorage.setItem(DRAFT_KEY, JSON.stringify({
+            title: document.getElementById('title').value,
+            content: content,
+            entry_type: document.getElementById('entry_type').value,
+            entry_type_label: document.getElementById('entry_type_button').textContent,
+            company_id: document.getElementById('company_id').value,
+            company_name: document.getElementById('companyDisplayInfo').textContent
+        }));
+    }
 
     // Initialize BlockNote Editor
     let journalEditorInstance = null;
@@ -435,9 +318,9 @@
             // Initialize BlockNote for journal content
             journalEditorInstance = window.initBlockNoteEditor('journalContentEditor', {
                 placeholder: 'Write your journal entry here... Type "/" for commands',
-                onSave: null, // Manual save via form submission
-                // What was typed before a validation error sent the form back
-                initialContent: {{ (form_data or {}).get('content', '')|tojson }}
+                onChange: saveDraft,
+                savedLabel: 'Draft saved',
+                initialContent: initialContent
             });
 
             console.log('Journal BlockNote editor initialized');
@@ -462,40 +345,10 @@
         // Don't prevent default - allow form submission to continue
     });
 
-    // Handle entry type changes
-    document.getElementById('entry_type').addEventListener('change', function(e) {
-        const entryType = e.target.value;
-        const advancedFields = document.getElementById('advancedFields');
-        const sourceField = document.getElementById('sourceField');
-
-        if (entryType === 'observation') {
-            // Show all fields for observations
-            advancedFields.style.display = 'block';
-            sourceField.style.display = 'block';
-        } else {
-            // Hide advanced fields for other entry types
-            advancedFields.style.display = 'none';
-            sourceField.style.display = 'none';
-
-            // Clear advanced field values when hidden
-            document.getElementById('key_insight').value = '';
-            document.getElementById('action_items').value = '';
-            document.getElementById('questions_raised').value = '';
-            document.getElementById('source').value = '';
-        }
-    });
-
-    // Initialize form based on default selection
     document.addEventListener('DOMContentLoaded', function() {
-        toggleCustomEntryType();
-        const entryType = document.getElementById('entry_type').value;
-        if (entryType !== 'observation') {
-            document.getElementById('advancedFields').style.display = 'none';
-            document.getElementById('sourceField').style.display = 'none';
-        }
-
         {% if preset_company %}
-        // Auto-show pre-selected company
+        // Auto-show pre-selected company, unless a resumed draft set its own
+        if (document.getElementById('company_id').value !== '{{ preset_company.id }}') return;
         document.getElementById('companyDisplayInfo').textContent = '{{ preset_company.name }}{% if preset_company.ticker_symbol %} ({{ preset_company.ticker_symbol }}){% endif %}';
         document.getElementById('selectedCompanyInfo').style.display = 'block';
         document.getElementById('clearCompanyBtn').style.display = 'inline-block';
@@ -548,103 +401,20 @@
         document.getElementById('clearCompanyBtn').style.display = 'none';
     }
 
-    // Load template prompts
-    function loadTemplate(templateId, entryType, prompts, exampleContent) {
-        // Set entry type if provided
-        if (entryType) {
-            const entryTypeSelect = document.getElementById('entry_type');
-            entryTypeSelect.value = entryType;
-            // Trigger change event to show/hide fields
-            entryTypeSelect.dispatchEvent(new Event('change'));
-        }
-
-        // Show prompts if available
-        if (prompts && prompts.length > 0) {
-            const promptsList = document.getElementById('promptsList');
-            promptsList.innerHTML = '';
-            prompts.forEach(prompt => {
-                const li = document.createElement('li');
-                li.textContent = prompt;
-                promptsList.appendChild(li);
-            });
-            document.getElementById('templatePrompts').style.display = 'block';
-        } else {
-            document.getElementById('templatePrompts').style.display = 'none';
-        }
-
-        // Populate content field with example if available
-        if (exampleContent) {
-            const contentField = document.getElementById('content');
-            // Build template text
-            let templateText = '';
-
-            if (prompts && prompts.length > 0) {
-                // Add prompts as structure
-                prompts.forEach(prompt => {
-                    templateText += `${prompt}\n\n\n`;
-                });
-            } else if (exampleContent) {
-                // Use example content as guide
-                templateText = exampleContent;
-            }
-
-            contentField.value = templateText;
-            contentField.focus();
-        }
-
-        // Scroll to content field
-        document.getElementById('content').scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-
-    // Auto-save draft (optional)
-    let autoSaveTimer;
-    const contentField = document.getElementById('content');
-
-    contentField.addEventListener('input', function () {
-        clearTimeout(autoSaveTimer);
-        autoSaveTimer = setTimeout(function () {
-            // Save to localStorage
-            const draft = {
-                title: document.getElementById('title').value,
-                content: contentField.value,
-                key_insight: document.getElementById('key_insight').value,
-                company_id: document.getElementById('company_id').value
-            };
-            localStorage.setItem('journal_draft', JSON.stringify(draft));
-            console.log('Draft saved');
-        }, 2000);
-    });
-
-    // Load draft on page load
-    window.addEventListener('load', function () {
-        const draft = localStorage.getItem('journal_draft');
-        if (draft) {
-            const data = JSON.parse(draft);
-            if (confirm('Resume your previous draft?')) {
-                document.getElementById('title').value = data.title || '';
-                document.getElementById('content').value = data.content || '';
-                document.getElementById('key_insight').value = data.key_insight || '';
-                if (data.company_id) {
-                    document.getElementById('company_id').value = data.company_id;
-                }
-            }
-        }
-    });
-
-    // Clear draft on successful submission
+    // Clear the draft once the form is sent
     document.querySelector('form').addEventListener('submit', function () {
-        localStorage.removeItem('journal_draft');
+        submitting = true;
+        localStorage.removeItem(DRAFT_KEY);
     });
 
     // ---- Category switching (Research / Wisdom / Mistake) ----
     // Each category maps to a different record type on the server, so we only
     // reveal the field group that belongs to the selected one. Toggling uses
-    // Bootstrap's .d-none (display:none !important) so it cleanly overrides the
-    // inline display styles that entry-type/template logic sets on these blocks.
+    // Bootstrap's .d-none.
     const CATEGORY_HINTS = {
-        research: 'Freeform research note — supports hashtags, attachments and templates.',
+        research: 'Freeform research note — supports hashtags and attachments.',
         wisdom: 'A durable lesson or principle for your wisdom library.',
-        mistake: 'Logs the mistake and automatically files the lesson under Wisdom.'
+        mistake: 'What went wrong and what you will do differently.'
     };
 
     function applyCategory(category) {
@@ -652,17 +422,16 @@
             block.classList.toggle('d-none', !block.classList.contains('cat-' + category));
         });
 
-        // Template prompts belong to Research and are shown on demand by
-        // loadTemplate(); make sure they never linger after switching away.
-        if (category !== 'research') {
-            document.getElementById('templatePrompts').style.display = 'none';
-        }
-
         // Title is optional for Research but required by the other two models.
         const titleInput = document.getElementById('title');
         titleInput.placeholder = category === 'research'
             ? 'Optional - summarize your entry'
             : 'Required - name this entry';
+        titleInput.required = category !== 'research';
+        // A hidden required field would block the form, so only the shown ones count
+        document.getElementById('lesson').required = category === 'wisdom';
+        document.getElementById('description').required = category === 'mistake';
+        document.getElementById('lesson_learned').required = category === 'mistake';
 
         document.getElementById('categoryHint').textContent = CATEGORY_HINTS[category];
     }
@@ -677,28 +446,5 @@
         const checked = document.querySelector('input[name="entry_category"]:checked');
         applyCategory(checked ? checked.value : 'research');
     });
-
-    // Handle custom wisdom category toggle
-    function toggleCustomNoteCategory() {
-        const select = document.getElementById('note_category');
-        const customInput = document.getElementById('custom_note_category');
-        customInput.style.display = select.value === 'custom' ? 'block' : 'none';
-        if (select.value !== 'custom') customInput.value = '';
-    }
-
-    // Handle custom entry type toggle
-    function toggleCustomEntryType() {
-        const entryTypeSelect = document.getElementById('entry_type');
-        const customEntryTypeInput = document.getElementById('custom_entry_type');
-
-        if (entryTypeSelect.value === 'custom') {
-            customEntryTypeInput.style.display = 'block';
-            customEntryTypeInput.required = true;
-        } else {
-            customEntryTypeInput.style.display = 'none';
-            customEntryTypeInput.required = false;
-            customEntryTypeInput.value = '';
-        }
-    }
 </script>
 {% endblock %}

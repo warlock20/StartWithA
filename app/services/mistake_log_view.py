@@ -16,22 +16,23 @@
 
 """View model for the Mistake Log shown on the Knowledge Hub Mistakes tab."""
 
-import re
 from collections import Counter
 
+from app.services.entry_labels import label_text
+
 SORTS = ('newest', 'cost', 'severity')
-_TYPE_RE = re.compile(r'^[a-z_]{1,40}$')
+_MAX_TYPE_LENGTH = 100  # MistakeLog.mistake_type
 _MIN_DATE_KEY = 0
 
 
 def type_label(key):
     """'thesis_drift' -> 'Thesis Drift'."""
-    return str(key).replace('_', ' ').title()
+    return label_text(key)
 
 
 def valid_mistake_type(value):
-    """The mistake type if it looks like a type key, else None."""
-    return value if isinstance(value, str) and _TYPE_RE.match(value) else None
+    """The mistake type if it could be one, else None. Users can add their own."""
+    return value if isinstance(value, str) and 0 < len(value) <= _MAX_TYPE_LENGTH else None
 
 
 def valid_sort(value):
