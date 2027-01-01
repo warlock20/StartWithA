@@ -18,6 +18,7 @@
 
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -97,10 +98,34 @@ def test_adding_the_same_name_twice_returns_the_first(app_context):
     assert add_label(user.id, 'wisdom_category', 'portfolio management')['value'] == 'portfolio'
 
 
-@pytest.mark.parametrize('name', ['', '   ', None, 'x' * 51])
+@pytest.mark.parametrize('name', ['', '   ', None, 123, ['a'], '__', '\x00', '\u200b', 'x' * 51])
 def test_bad_names_are_refused(app_context, name):
     with pytest.raises(LabelError):
         add_label(_make_user().id, 'entry_type', name)
+
+
+def test_invisible_characters_do_not_make_a_new_name(app_context):
+    user = _make_user()
+    first = add_label(user.id, 'wisdom_category', 'Banking')
+
+    assert add_label(user.id, 'wisdom_category', 'Ban\u200bking\x00')['id'] == first['id']
+    with pytest.raises(LabelError):
+        add_label(user.id, 'wisdom_category', '\uff2d\uff49\uff53\uff54\uff41\uff4b\uff45')  # full-width 'Mistake'
+
+
+def test_parallel_adds_of_near_identical_names_make_one_label(_app, app_context):
+    user = _make_user()
+    user_id = user.id
+    db.session.commit()
+
+    def add(name):
+        with _app.app_context():
+            return add_label(user_id, 'wisdom_category', name)['id']
+
+    with ThreadPoolExecutor(8) as pool:
+        for i in range(5):
+            names = [f'Race {i}', f'race {i}', f'RACE {i}', f'race_{i}'] * 2
+            assert len(set(pool.map(add, names))) == 1
 
 
 def test_only_an_unused_label_can_be_deleted(app_context):
@@ -124,6 +149,9 @@ def test_label_api(_app, app_context):
     added = client.post(f'{LABELS}/entry_type', json={'name': 'Sector lesson'}).get_json()['label']
     assert added in client.get(f'{LABELS}/entry_type').get_json()['labels']
     assert client.post(f'{LABELS}/entry_type', json={'name': ' '}).status_code == 400
+    for body in ([1], 'text', {'name': {'a': 1}}):
+        assert client.post(f'{LABELS}/entry_type', json=body).status_code == 400
+    assert 'mistake' in client.get(f'{LABELS}/wisdom_category').get_json()['reserved']
     assert client.get(f'{LABELS}/nope').status_code == 404
     _note(user, category='macro')
     macro = next(i for i in list_labels(user.id, 'wisdom_category') if i['value'] == 'macro')

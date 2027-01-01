@@ -1151,7 +1151,7 @@ def get_labels(kind):
     """The user's options for a label picker (kind: a key of KINDS)"""
     if kind not in KINDS:
         return json_not_found('List')
-    return json_success(labels=list_labels(current_user.id, kind))
+    return json_success(labels=list_labels(current_user.id, kind), reserved=KINDS[kind].reserved)
 
 
 @journal_enhanced_bp.route('/api/labels/<kind>', methods=['POST'])
@@ -1161,8 +1161,9 @@ def create_label(kind):
     """Add an option to one of the user's lists"""
     if kind not in KINDS:
         return json_not_found('List')
+    data = request.get_json(silent=True)
     try:
-        label = add_label(current_user.id, kind, (request.get_json(silent=True) or {}).get('name'))
+        label = add_label(current_user.id, kind, data.get('name') if isinstance(data, dict) else None)
     except LabelError as e:
         return json_error(str(e))
     return json_success(label=label)

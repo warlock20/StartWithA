@@ -1,11 +1,26 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiDelete, apiGet, apiPost } from "../lib/api";
+import { ApiError, apiDelete, apiGet, apiPost } from "../lib/api";
 
 const LABELS_URL = "/journal/api/labels";
 
 // Same rule as _key() in app/services/entry_labels.py
-const normalize = (text) => text.replace(/[\s_]+/g, " ").trim().toLowerCase();
+const normalize = (text) =>
+  text.normalize("NFKC").replace(/[\s_]+/g, " ").trim().toLowerCase();
+
+// A logged-out request is redirected to the login page, which arrives as a
+// successful response without our JSON.
+async function request(promise) {
+  const data = await promise;
+  if (data?.success !== true) {
+    throw new ApiError(401, "You may be logged out. Log in again in another tab, then retry.");
+  }
+  return data;
+}
+
+// fetch() itself rejects with a browser-specific TypeError when offline
+const errorText = (e) =>
+  e instanceof ApiError ? e.message : "Could not reach the server. Check your connection.";
 
 /**
  * Pick a label from the user's own list, add a new one, or remove an unused one.
@@ -38,21 +53,28 @@ export function LabelPicker({
 
   const rootRef = useRef(null);
   const buttonRef = useRef(null);
+  const activeRef = useRef(null);
   const listId = useId();
 
   const queryClient = useQueryClient();
   const queryKey = ["entry-labels", kind];
-  const { data, isLoading, isError } = useQuery({
+  // networkMode "always": fail with a message when offline instead of waiting
+  const { data, isFetching, isError, error: loadError, refetch } = useQuery({
     queryKey,
-    queryFn: () => apiGet(`${LABELS_URL}/${kind}`),
+    queryFn: () => request(apiGet(`${LABELS_URL}/${kind}`)),
+    networkMode: "always",
   });
   const labels = data?.labels || [];
 
   const term = normalize(search);
   const options = [...labels, ...extraOptions];
   const matches = options.filter((o) => normalize(o.label).includes(term));
+  const isReserved = (data?.reserved || []).some((value) => normalize(value) === term);
   const canAdd =
-    Boolean(data) && term !== "" && !options.some((o) => normalize(o.label) === term);
+    (Boolean(data) || isError) &&
+    /[\p{L}\p{N}]/u.test(term) &&
+    !isReserved &&
+    !options.some((o) => normalize(o.label) === term || normalize(o.value) === term);
   const rowCount = matches.length + (canAdd ? 1 : 0);
 
   const close = (refocus = true) => {
@@ -67,28 +89,45 @@ export function LabelPicker({
     close();
   };
 
+  // The name is selected at once, so a form submitted before the request is done
+  // posts what the user sees. An entry's value joins the list even if this fails.
   const add = useMutation({
-    mutationFn: (newName) => apiPost(`${LABELS_URL}/${kind}`, { name: newName }),
-    onSuccess: ({ label }) => {
+    mutationFn: ({ newName }) =>
+      request(apiPost(`${LABELS_URL}/${kind}`, { name: newName })),
+    networkMode: "always",
+    onSuccess: ({ label }, { newName }) => {
       queryClient.invalidateQueries({ queryKey });
-      choose(label);
+      // Unless something else was picked meanwhile
+      setSelected((now) =>
+        now.value === newName ? { value: label.value, label: label.label } : now
+      );
     },
-    onError: (e) => setError(e.message),
+    onError: (e, { newName, previous }) => {
+      setSelected((now) => (now.value === newName ? previous : now));
+      setError(`“${newName}” was not added. ${errorText(e)}`);
+    },
   });
 
   const remove = useMutation({
-    mutationFn: (option) => apiDelete(`${LABELS_URL}/${option.id}`),
+    mutationFn: (option) => request(apiDelete(`${LABELS_URL}/${option.id}`)),
+    networkMode: "always",
     onSuccess: (_, option) => {
       if (option.value === selected.value) setSelected({ value: "", label: "" });
       setError("");
       queryClient.invalidateQueries({ queryKey });
     },
-    onError: (e) => setError(e.message),
+    onError: (e) => setError(errorText(e)),
   });
 
   const addTyped = () => {
-    if (!add.isPending) add.mutate(search.trim());
+    const newName = search.trim().replace(/\s+/g, " ");
+    add.mutate({ newName, previous: selected });
+    choose({ value: newName, label: newName });
   };
+
+  useEffect(() => {
+    if (open) activeRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [open, activeIndex]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -117,7 +156,14 @@ export function LabelPicker({
   };
 
   return (
-    <div className="label-picker" ref={rootRef}>
+    <div
+      className="label-picker"
+      ref={rootRef}
+      onBlur={(e) => {
+        // Tabbing out; relatedTarget is null when a focused × is removed
+        if (open && e.relatedTarget && !rootRef.current.contains(e.relatedTarget)) close(false);
+      }}
+    >
       <input type="hidden" id={inputId} name={name} value={selected.value} readOnly />
       <button
         type="button"
@@ -129,11 +175,14 @@ export function LabelPicker({
         onClick={() => {
           if (open) return close();
           setActiveIndex(0);
+          setError("");
           return setOpen(true);
         }}
       >
         {selected.label || <span className="text-muted">{placeholder}</span>}
       </button>
+
+      {!open && error && <div className="label-picker-message text-danger" role="alert">{error}</div>}
 
       {open && (
         <div className="label-picker-panel">
@@ -158,13 +207,24 @@ export function LabelPicker({
             onKeyDown={handleKeyDown}
           />
           {error && <div className="label-picker-message text-danger" role="alert">{error}</div>}
-          {isLoading && <div className="label-picker-message">Loading…</div>}
-          {isError && <div className="label-picker-message text-danger">Could not load the list.</div>}
+          {!data && isFetching && <div className="label-picker-message">Loading…</div>}
+          {isError && !isFetching && (
+            <div className="label-picker-message text-danger" role="alert">
+              Could not load the list. {errorText(loadError)}{" "}
+              <button type="button" className="btn btn-link btn-sm p-0" onClick={() => refetch()}>
+                Try again
+              </button>
+            </div>
+          )}
+          {isReserved && (
+            <div className="label-picker-message">This name is used by the app. Choose another.</div>
+          )}
           <ul className="label-picker-list" role="listbox" id={listId}>
             {matches.map((option, i) => (
               <li
                 key={option.value}
                 id={`${listId}-${i}`}
+                ref={i === activeIndex ? activeRef : null}
                 role="option"
                 aria-selected={option.value === selected.value}
                 className={`label-picker-option${i === activeIndex ? " active" : ""}`}
@@ -179,6 +239,8 @@ export function LabelPicker({
                     className="label-picker-remove"
                     aria-label={`Remove ${option.label}`}
                     title="Remove from the list"
+                    // Only the highlighted row's ×, so Tab doesn't walk the whole list
+                    tabIndex={i === activeIndex ? 0 : -1}
                     disabled={remove.isPending}
                     onClick={(e) => {
                       e.stopPropagation();
@@ -193,6 +255,7 @@ export function LabelPicker({
             {canAdd && (
               <li
                 id={`${listId}-${matches.length}`}
+                ref={activeIndex === matches.length ? activeRef : null}
                 role="option"
                 aria-selected="false"
                 className={`label-picker-option label-picker-add${

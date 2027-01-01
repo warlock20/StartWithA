@@ -18,10 +18,11 @@
 mistake types. One service behind the reusable label picker."""
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from app import db
@@ -77,7 +78,18 @@ def label_text(value):
 
 def _key(text):
     """Comparison key, so 'Red Flag', 'red flag' and 'red_flag' are the same."""
-    return re.sub(r'[\s_]+', ' ', text).strip().casefold()
+    return re.sub(r'[\s_]+', ' ', unicodedata.normalize('NFKC', text)).strip().casefold()
+
+
+def _clean(name):
+    """A typed name with single spaces and without invisible characters, which
+    would make two names look the same. Joiners stay: emoji and some scripts
+    need them."""
+    if not isinstance(name, str):
+        return ''
+    text = ' '.join(name.split())
+    return ''.join(c for c in text
+                   if c in '\u200c\u200d' or unicodedata.category(c) not in ('Cc', 'Cf')).strip()
 
 
 def _usage(user_id, kind):
@@ -124,25 +136,27 @@ def list_labels(user_id, kind):
 
 def add_label(user_id, kind, name):
     """Add a label, or return the existing one with the same name."""
-    name = ' '.join(str(name or '').split())
-    if not name:
-        raise LabelError('Enter a name.')
+    name = _clean(name)
+    if not any(c.isalnum() for c in name):
+        raise LabelError('Enter a name with at least one letter or number.')
     if len(name) > MAX_LABEL_LENGTH:
         raise LabelError(f'Use {MAX_LABEL_LENGTH} characters or fewer.')
     key = _key(name)
     if key in {_key(value) for value in KINDS[kind].reserved}:
         raise LabelError(f'"{name}" is used by the app. Choose another name.')
 
-    def find():
-        return next((item for item in list_labels(user_id, kind)
-                     if key in (_key(item['label']), _key(item['value']))), None)
-
-    existing = find()
-    if existing:
-        return existing
-    _insert(user_id, kind, [(name, name)])
+    list_labels(user_id, kind)  # the starters count as existing names
+    # One add at a time per user: the unique constraint compares exact values, so
+    # it can't stop 'Banks' and 'banks' sent together. Released by the commit.
+    db.session.execute(select(func.pg_advisory_xact_lock(func.hashtext('entry_label'), user_id)))
+    row = next((row for row in _rows(user_id, kind)
+                if key in (_key(row.label), _key(row.value))), None)
+    if row is None:
+        row = EntryLabel(user_id=user_id, kind=kind, value=name, label=name)
+        db.session.add(row)
     db.session.commit()
-    return find()
+    return {'id': row.id, 'value': row.value, 'label': row.label,
+            'count': _usage(user_id, kind).get(row.value, 0)}
 
 
 def delete_label(label):

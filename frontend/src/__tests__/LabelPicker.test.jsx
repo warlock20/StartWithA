@@ -23,7 +23,7 @@ beforeEach(() => {
       return json({ success: true, label });
     }
     if (method === "DELETE") labels = labels.filter((l) => !url.endsWith(`/${l.id}`));
-    return json({ success: true, labels });
+    return json({ success: true, labels, reserved: ["mistake"] });
   }));
 });
 afterEach(() => {
@@ -60,6 +60,34 @@ describe("LabelPicker", () => {
     await waitFor(() => expect(value()).toBe("Banking"));
     expect(calls).toContainEqual(["POST", "/journal/api/labels/wisdom_category"]);
     expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("holds the new name before the server has answered", async () => {
+    const { value, search } = await open({ initialValue: "macro", initialLabel: "Macro" });
+    fetch.mockImplementationOnce(() => new Promise(() => {}));
+    fireEvent.change(search, { target: { value: " Banking  basics " } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(value()).toBe("Banking basics");
+  });
+
+  it.each([
+    ["offline", () => Promise.reject(new TypeError("Failed to fetch")), /Check your connection/],
+    ["logged out", () => Promise.resolve(new Response("<html>", { status: 200 })), /logged out/],
+  ])("goes back to the old value and says why when %s", async (_, answer, message) => {
+    const { value, search } = await open({ initialValue: "macro", initialLabel: "Macro" });
+    fetch.mockImplementationOnce(answer);
+    fireEvent.change(search, { target: { value: "Banking" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect((await screen.findByRole("alert")).textContent).toMatch(message);
+    expect(value()).toBe("macro");
+  });
+
+  it("does not offer reserved names or names without letters or numbers", async () => {
+    const { search } = await open();
+    for (const name of ["Mistake", "__", "!!"]) {
+      fireEvent.change(search, { target: { value: name } });
+      expect(screen.queryByText(/^Add/)).toBeNull();
+    }
   });
 
   it("does not offer to add a name that exists", async () => {
