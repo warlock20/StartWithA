@@ -118,12 +118,37 @@ def _position_value(position: PortfolioPosition, shares=None) -> Optional[Decima
     if not shares:
         return Decimal(0)
     per = _per_share(position)
-    return None if per is None else shares * per
+    if per is None:
+        return None
+    count = Decimal(str(position.total_shares or 0))
+    stored = position.current_value_base if position.current_value_base is not None else position.current_value
+    if position.current_price_base is None or stored is None or not count:
+        return shares * per
+    stored = Decimal(str(stored))
+
+    def up_to_date(price: Decimal) -> bool:
+        return abs(stored - count * price) <= count * CENT / 2 + CENT
+
+    if not up_to_date(per) and position.last_price_update is not None:
+        # A split recorded since the refresh changed the count, not yet the price
+        splits = transactions_for(position.user_id, [position.company_id], ('SPLIT',)).get(position.company_id, [])
+        per /= split_factor_between(splits, position.last_price_update.date())
+    # The stored price is rounded to cents (a €0.004 share reads as 0), the stored value is not: use it while
+    # it is for today's share count
+    return shares * stored / count if up_to_date(per) else shares * per
 
 
 def _cash(user_id: int) -> Decimal:
     user = db.session.get(User, user_id)
     return Decimal(str(user.cash_balance)) if user is not None and user.cash_balance is not None else Decimal(0)
+
+
+def _available(user_id: int, company_id: int, on: date) -> Decimal:
+    """The money a plan decided on `on` can use without a deposit: the cash, and what its purchases since
+    then have already cost (they count for the plan, and the cash is down by them)."""
+    spent = sum((buy_money(t) for t in _buys_since(
+        transactions_for(user_id, [company_id], ('BUY',)).get(company_id, []), on)), Decimal(0))
+    return max(_cash(user_id), Decimal(0)) + spent
 
 
 def portfolio_value(user_id: int) -> Decimal:
@@ -184,6 +209,7 @@ def pct_target(pct: Decimal, total: Decimal, held: Decimal, cash: Decimal) -> De
     Bought from cash, the total stays the same. Past the cash the app records a deposit for the
     shortfall (CashService.update_after_transaction), which grows the total by as much: then
     held + x = p * (total + x - cash), so x = (p * (total - cash) - held) / (1 - p).
+    cash: _available(...), which includes what the plan's own purchases so far have cost.
     """
     p, cash = pct / 100, max(cash, Decimal(0))
     buy = p * total - held
@@ -199,7 +225,7 @@ def pct_basis(data: dict, total: Decimal, held: Optional[Decimal], cash: Decimal
     """(total, held, cash) for a percentage target: the ones the form showed when it sends all three,
     so a price refresh while the form was open does not change the target under its tranches."""
     sent = [parse_decimal(data.get(k), 'portfolio value') for k in ('portfolio_basis', 'held_basis', 'cash_basis')]
-    if all(v is not None for v in sent) and sent[0] >= 0 and sent[1] >= 0:  # cash may be below 0
+    if all(v is not None for v in sent) and all(v >= 0 for v in sent):
         return tuple(sent)
     return total, held, cash
 
@@ -352,10 +378,14 @@ def buy_money(txn: Transaction) -> Decimal:
     return (Decimal(txn.quantity) * Decimal(str(txn.price_per_share_base))).quantize(CENT)
 
 
+def _buys_since(transactions: list, on: date) -> list:
+    return [t for t in transactions if t.type == 'BUY' and t.date >= on
+            and t.quantity and t.price_per_share_base is not None]
+
+
 def counted_buys(intent: TradeIntent, transactions: list) -> list:
     """The BUYs that count for a plan: dated on or after the decision. Corporate-action legs never count."""
-    return [t for t in transactions if t.type == 'BUY' and t.date >= intent.decided_on
-            and t.quantity and t.price_per_share_base is not None]
+    return _buys_since(transactions, intent.decided_on)
 
 
 def pour(intent: BuyIntent, tranches: list, transactions: list, episodes: dict, base: str,
@@ -578,7 +608,8 @@ def create(user_id: int, company_id: int, data: dict, now: datetime, project=Non
     if decided_on > today:
         raise IntentError('The decision date cannot be in the future.')
     target, tranches = parse_plan(data, base, *pct_basis(
-        data, portfolio_value(user_id), held_value(user_id, company.id, decided_on), _cash(user_id)))
+        data, portfolio_value(user_id), held_value(user_id, company.id, decided_on),
+        _available(user_id, company.id, decided_on)))
     currency = (parse_text(data.get('limit_currency')) or limit_currency(company, position)).upper()
     if len(currency) != 3 or not currency.isalpha():
         raise IntentError('Unknown currency.')
@@ -1306,7 +1337,8 @@ def sizing_context(user_id: int, company_id: int, today: date, dom_id: str, pric
         'currency': currency, 'currency_symbol': CurrencyService.get_currency_symbol(currency),
         'price': price, 'price_url': price_url, 'portfolio_value': float(total),
         'portfolio_label': money(total, base, 0), 'held': None if held is None else float(held),
-        'cash': float(_cash(user_id)), 'today': today.isoformat(),
+        'cash': float(max(_cash(user_id), Decimal(0))), 'available': float(_available(user_id, company.id, today)),
+        'today': today.isoformat(),
         'review_on': (today + timedelta(days=REVIEW_DAYS)).isoformat(), 'review_days': REVIEW_DAYS,
         'rows': preset or [{'amount': '', 'limit': ''}], 'max_tranches': MAX_TRANCHES,
         'reasons': [(k, REASON_LABELS[k]) for k in REASON_KINDS if k != 'research_invest'],

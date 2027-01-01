@@ -232,6 +232,40 @@ def test_a_percentage_beyond_the_cash_allows_for_the_deposit(investor):
                    replace=True)
 
 
+def test_today_s_purchase_is_not_taken_for_a_cash_shortfall(investor):
+    """The cash is already down by it, and it counts for the plan: no deposit is needed for it again."""
+    user, company = investor
+    user.cash_balance = Decimal('8000')
+    _txn(user.id, company.id, 'BUY', TODAY, 200, 10)
+    _update(user.id, company.id, price=10)  # €2,000 bought today and €8,000 cash
+    sizing = buy.sizing_context(user.id, company.id, TODAY, 'x')
+    assert (sizing['cash'], sizing['available']) == (8000.0, 10000.0)
+    intent = buy.create(user.id, company.id, {'target_pct': '90', 'reason_kind': 'add_on_price'}, NOW)
+    assert intent.target_amount_base == Decimal('9000.00')  # €2,000 of it bought, €7,000 from cash
+
+
+def test_a_price_under_a_cent_keeps_the_holding_s_value(investor):
+    user, company = investor
+    _txn(user.id, company.id, 'BUY', DECIDED, 1000000, '0.01')
+    position = _update(user.id, company.id)
+    position.current_price_base = Decimal('0.00')  # €0.004, rounded by the column
+    position.current_value = position.current_value_base = Decimal('4000')
+    db.session.flush()
+    assert buy.held_value(user.id, company.id, TODAY) == Decimal('4000')
+
+
+def test_a_split_since_the_price_refresh_does_not_change_the_value(investor):
+    user, company = investor
+    _txn(user.id, company.id, 'BUY', DECIDED, 200, 10)
+    position = _update(user.id, company.id, price=10)
+    position.current_price_base = Decimal('10')
+    position.last_price_update = NOW - timedelta(days=2)
+    _txn(user.id, company.id, 'SPLIT', TODAY - timedelta(days=1), 0, 10)
+    position = _update(user.id, company.id)
+    assert position.total_shares == 2000
+    assert buy.held_value(user.id, company.id, TODAY) == Decimal('2000')
+
+
 @pytest.mark.parametrize('pct, total, held, cash, buy_amount', [
     ('10', '100000', '2000', '100000', '8000.00'),   # from cash: the total stays
     ('20', '10000', '1000', '0', '1250.00'),          # all of it a deposit

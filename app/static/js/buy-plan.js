@@ -26,18 +26,20 @@
 
     // What to buy for the position to weigh pct% of the portfolio after buying: intents.buy.pct_target.
     // Past the cash the app records a deposit for the rest, which grows the portfolio by as much.
+    // available: the cash plus what was bought today (it counts for the plan and is already paid).
     // null when it cannot be reached (100% with other holdings).
-    function pctTarget(pct, total, held, cash) {
-        var p = pct / 100, c = Math.max(cash, 0), x = p * total - held;
-        if (x > c) {
+    function pctTarget(pct, total, held, available) {
+        var p = pct / 100, x = p * total - held;
+        if (x > available) {
             if (p >= 1) { return null; }
-            x = (p * (total - c) - held) / (1 - p);
+            x = (p * (total - available) - held) / (1 - p);
         }
         return Math.round(x * 100) / 100;
     }
 
     function basis(el) {
         return { total: Number(el.dataset.portfolio) || 0, cash: Number(el.dataset.cash) || 0,
+                 available: Number(el.dataset.available) || 0,
                  held: el.dataset.held === '' ? null : (Number(el.dataset.held) || 0) };
     }
 
@@ -48,7 +50,7 @@
         var rowsBox = $('[data-bp-rows]');
         var tpl = $('[data-bp-row-tpl]');
         var base = el.dataset.baseSymbol, symbol = el.dataset.symbol;
-        var b = basis(el), portfolio = b.total, cash = b.cash;
+        var b = basis(el), portfolio = b.total, cash = b.cash, today = b.available - b.cash;
         var held = b.held || 0;  // held before today, part of the portfolio; null in b: no price or cost
         var max = Number(el.dataset.max) || 6;
         var state = { mode: 'amount', price: el.dataset.price ? Number(el.dataset.price) : null };
@@ -65,7 +67,7 @@
             if (state.mode === 'pct') {
                 var p = num($('[data-bp-pct]').value);
                 if (p === null || isNaN(p) || b.held === null) { return null; }
-                var x = pctTarget(p, portfolio, held, cash);
+                var x = pctTarget(p, portfolio, held, b.available);
                 return x === null ? NaN : x;
             }
             var t = num($('[data-bp-target]').value);
@@ -137,8 +139,11 @@
                     hint += '. You hold ' + money(base, held) + ' (' + heldPct() + ')' +
                         (ok ? ', so ' + money(base, t) + ' to buy' : '');
                 }
-                if (ok && t > Math.max(cash, 0)) {
-                    hint += '. That is more than your ' + money(base, Math.max(cash, 0)) + ' cash: the rest is' +
+                if (ok && today > 0) {
+                    hint += '. The ' + money(base, today) + ' bought today counts towards the ' + money(base, t);
+                }
+                if (ok && t > b.available) {
+                    hint += '. That is more than your ' + money(base, cash) + ' cash covers: the rest is' +
                         ' recorded as a deposit, which grows the portfolio, and the amount allows for it';
                 }
                 $('[data-bp-pct-hint]').textContent = hint;
@@ -222,7 +227,7 @@
             if (shown.held !== null) {
                 out.portfolio_basis = String(shown.total);
                 out.held_basis = String(shown.held);
-                out.cash_basis = String(shown.cash);
+                out.cash_basis = String(shown.available);
             }
         }
         else { out.target = clean($('[data-bp-target]').value); }
@@ -236,7 +241,7 @@
         if (out.tranches.length === 1 && !out.tranches[0].amount) {
             // One tranche with no amount: the whole target, for a % one what to buy (pct_target)
             var pct = num(out.target_pct), b = basis(el);
-            var buy = pct && b.held !== null ? pctTarget(pct, b.total, b.held, b.cash) : null;
+            var buy = pct && b.held !== null ? pctTarget(pct, b.total, b.held, b.available) : null;
             out.tranches[0].amount = pctMode ? (buy > 0 ? buy.toFixed(2) : '') : out.target;
         }
         return out;
