@@ -96,12 +96,26 @@ describe("LabelPicker", () => {
     expect(screen.queryByText(/^Add/)).toBeNull();
   });
 
+  it("closes when focus moves on, but not when it moves to a modal around it", async () => {
+    const { search } = await open();
+    fireEvent.blur(search, { relatedTarget: search.closest("form") });
+    expect(screen.queryByRole("combobox")).not.toBeNull();
+    const next = document.body.appendChild(document.createElement("input"));
+    fireEvent.blur(search, { relatedTarget: next });
+    expect(screen.queryByRole("combobox")).toBeNull();
+    next.remove();
+  });
+
   it("removes only unused labels", async () => {
-    const { value } = await open({ initialValue: "macro", initialLabel: "Macro" });
+    await open();
     expect(screen.queryByLabelText("Remove Valuation")).toBeNull();
     fireEvent.click(screen.getByLabelText("Remove Macro"));
     await waitFor(() => expect(screen.queryByLabelText("Remove Macro")).toBeNull());
     expect(calls).toContainEqual(["DELETE", "/journal/api/labels/2"]);
-    expect(value()).toBe("");
+  });
+
+  it("does not remove the selected label, which would leave no value", async () => {
+    await open({ initialValue: "macro", initialLabel: "Macro" });
+    expect(screen.queryByLabelText("Remove Macro")).toBeNull();
   });
 });

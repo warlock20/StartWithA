@@ -55,10 +55,16 @@ def _values(user, kind):
     return [item['value'] for item in list_labels(user.id, kind)]
 
 
-@pytest.mark.parametrize('value, text', [
-    ('thesis_drift', 'Thesis Drift'), ('CET1 ratio', 'CET1 ratio'), ('', ''), (None, '')])
-def test_label_text(value, text):
-    assert label_text(value) == text
+@pytest.mark.parametrize('kind, value, text', [
+    ('mistake_type', 'thesis_drift', 'Thesis Drift'),
+    ('mistake_type', "buyer's remorse", "buyer's remorse"),
+    ('mistake_type', 'portfolio', 'portfolio'),  # a key of another kind
+    ('wisdom_category', 'portfolio', 'Portfolio Management'),
+    ('wisdom_category', 'market_wisdom', 'Market Wisdom'),  # from an earlier form
+    ('wisdom_category', 'CET1 ratio', 'CET1 ratio'),
+    ('entry_type', 'insight', 'Insight'), ('entry_type', '', ''), ('entry_type', None, '')])
+def test_label_text(kind, value, text):
+    assert label_text(value, kind) == text
 
 
 def test_mistake_is_not_a_wisdom_category(app_context):
@@ -140,6 +146,41 @@ def test_only_an_unused_label_can_be_deleted(app_context):
     delete_label(label)
 
     assert 'Banking' not in _values(user, 'wisdom_category')
+
+
+def test_removed_starters_stay_removed(app_context):
+    user = _make_user()
+    while labels := list_labels(user.id, 'wisdom_category'):
+        delete_label(db.session.get(EntryLabel, labels[0]['id']))
+
+    assert _values(user, 'wisdom_category') == []
+    add_label(user.id, 'wisdom_category', 'Banking')
+    assert _values(user, 'wisdom_category') == ['Banking']
+
+
+def test_a_removed_label_returns_when_added_or_used_again(app_context):
+    user = _make_user()
+    for name in ('banks', 'macro'):
+        delete_label(db.session.get(EntryLabel, add_label(user.id, 'wisdom_category', name)['id']))
+
+    assert add_label(user.id, 'wisdom_category', 'Banks')['value'] == 'Banks'
+    _note(user, category='macro')  # e.g. from a form that was still open
+    assert {'Banks', 'macro'} <= set(_values(user, 'wisdom_category'))
+
+
+def test_a_blank_type_is_never_saved(_app, app_context):
+    user = _make_user()
+    client = _client_for(_app, user)
+    client.post('/journal/entry/new', data={
+        'entry_category': 'mistake', 'title': 't', 'description': 'd',
+        'lesson_learned': 'l', 'mistake_type': ' '})
+    assert MistakeLog.query.filter_by(user_id=user.id).one().mistake_type == 'analysis_error'
+
+    client.post('/journal/entry/new', data={'content': 'c', 'entry_type': 'Sector lesson'})
+    entry = JournalEntry.query.filter_by(user_id=user.id).one()
+    client.post(f'/journal/entry/{entry.id}/edit', data={'content': 'changed', 'entry_type': ''})
+    db.session.refresh(entry)
+    assert (entry.content, entry.entry_type) == ('changed', 'Sector lesson')
 
 
 def test_label_api(_app, app_context):

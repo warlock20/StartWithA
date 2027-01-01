@@ -137,7 +137,7 @@ def _build_mistake_entry():
         user=current_user,
         title=title,
         description=description,
-        mistake_type=request.form.get('mistake_type'),
+        mistake_type=request.form.get('mistake_type', '').strip() or 'analysis_error',
         severity=severity,
         cost_estimate=request.form.get('cost_estimate', type=float),
         company_id=company_id if company_id else None,
@@ -190,7 +190,7 @@ def new_entry():
 
         title = request.form.get('title')
 
-        entry_type = request.form.get('entry_type') or 'observation'
+        entry_type = request.form.get('entry_type', '').strip() or 'observation'
         content = request.form.get('content')
         if entry_type in FINDING_TYPES:
             title = finding_signal(title)
@@ -362,7 +362,7 @@ def edit_entry(entry_id):
    entry = owned_or_404(JournalEntry, entry_id)
 
    if request.method == 'POST':
-       new_type = request.form.get('entry_type', entry.entry_type)
+       new_type = request.form.get('entry_type', '').strip() or entry.entry_type
        company_id = request.form.get('company_id')
        new_company_id = int(company_id) if company_id else None
 

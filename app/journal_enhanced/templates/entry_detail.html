@@ -25,7 +25,7 @@
     <div class="col-lg-8">
         <!-- Entry Metadata -->
         <div class="mb-3">
-            <span class="badge bg-secondary">{{ entry.entry_type|label_text }}</span>
+            <span class="badge bg-secondary">{{ entry.entry_type|label_text('entry_type') }}</span>
 
             {% if entry.sentiment %}
             <span class="badge bg-info">{{ entry.sentiment|title }}</span>

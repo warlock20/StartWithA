@@ -233,10 +233,10 @@ def create_app(config_class=Config):
         return blocknote_to_html(content)
 
     @app.template_filter('label_text')
-    def label_text_filter(value):
+    def label_text_filter(value, kind):
         """A stored entry type or category as text: 'thesis_drift' -> 'Thesis Drift'."""
         from app.services.entry_labels import label_text
-        return label_text(value)
+        return label_text(value, kind)
 
     @app.template_filter('currency_symbol')
     def currency_symbol_filter(currency):

@@ -111,8 +111,7 @@ export function LabelPicker({
   const remove = useMutation({
     mutationFn: (option) => request(apiDelete(`${LABELS_URL}/${option.id}`)),
     networkMode: "always",
-    onSuccess: (_, option) => {
-      if (option.value === selected.value) setSelected({ value: "", label: "" });
+    onSuccess: () => {
       setError("");
       queryClient.invalidateQueries({ queryKey });
     },
@@ -160,8 +159,10 @@ export function LabelPicker({
       className="label-picker"
       ref={rootRef}
       onBlur={(e) => {
-        // Tabbing out; relatedTarget is null when a focused × is removed
-        if (open && e.relatedTarget && !rootRef.current.contains(e.relatedTarget)) close(false);
+        // Tabbing out. Not when a focused × is removed (no relatedTarget), or on a
+        // click on an option in a modal (the focusable modal around us gets focus).
+        const to = e.relatedTarget;
+        if (open && to && !rootRef.current.contains(to) && !to.contains(rootRef.current)) close(false);
       }}
     >
       <input type="hidden" id={inputId} name={name} value={selected.value} readOnly />
@@ -233,7 +234,8 @@ export function LabelPicker({
               >
                 <span className="label-picker-name">{option.label}</span>
                 {option.value === selected.value && <i className="bi bi-check2" aria-hidden="true" />}
-                {option.id && option.count === 0 && (
+                {/* Not the selected one: removing it would leave the form without a value */}
+                {option.id && option.count === 0 && option.value !== selected.value && (
                   <button
                     type="button"
                     className="label-picker-remove"

@@ -256,12 +256,6 @@
             });
         }
         if (window.initLabelPicker) {
-            {% set entry_type = form_data.get('entry_type') or 'observation' %}
-            window.initLabelPicker('entry-type-mount', {
-                kind: 'entry_type', name: 'entry_type', inputId: 'entry_type',
-                initialValue: resumed.entry_type || {{ entry_type|tojson }},
-                initialLabel: resumed.entry_type_label || {{ entry_type|label_text|tojson }}
-            });
             window.initLabelPicker('note-category-mount', {
                 kind: 'wisdom_category', name: 'note_category', inputId: 'note_category'
             });
@@ -272,26 +266,29 @@
         }
     });
 
-    // A research note is kept as a draft in this browser until it is saved
-    const DRAFT_KEY = 'journal_draft';
-    // What was typed before a validation error sent the form back
-    let initialContent = {{ form_data.get('content', '')|tojson }};
-    let resumed = {};
-    const draft = initialContent ? null : JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null');
-    if (draft) {
-        if (confirm('Resume your previous draft?')) {
-            resumed = draft;
-            initialContent = draft.content || '';
-            document.getElementById('title').value = draft.title || '';
-            if (draft.company_id) {
-                document.getElementById('company_id').value = draft.company_id;
-                document.getElementById('companyDisplayInfo').textContent = draft.company_name || '';
-                document.getElementById('selectedCompanyInfo').style.display = 'block';
-                document.getElementById('clearCompanyBtn').style.display = 'inline-block';
-            }
-        } else {
+    // A research note is kept as a draft in this browser until it is saved.
+    // The key holds the user id: others may log in on the same browser.
+    const DRAFT_KEY = 'journal_draft_{{ current_user.id }}';
+    localStorage.removeItem('journal_draft'); // the earlier key, shared by all users
+
+    // The user's draft, if they want to go on with it. It is only deleted when
+    // they say so; starting a new note would overwrite it.
+    function resumeDraft() {
+        const draft = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null');
+        if (!draft) return null;
+        if (!confirm('Resume your previous draft?') &&
+            confirm('Delete the draft and start a new note? Cancel resumes the draft.')) {
             localStorage.removeItem(DRAFT_KEY);
+            return null;
         }
+        document.getElementById('title').value = draft.title || '';
+        if (draft.company_id) {
+            document.getElementById('company_id').value = draft.company_id;
+            document.getElementById('companyDisplayInfo').textContent = draft.company_name || '';
+            document.getElementById('selectedCompanyInfo').style.display = 'block';
+            document.getElementById('clearCompanyBtn').style.display = 'inline-block';
+        }
+        return draft;
     }
 
     let submitting = false;
@@ -307,30 +304,40 @@
         }));
     }
 
-    // Initialize BlockNote Editor
-    let journalEditorInstance = null;
+    // Set up the research fields when that category is first shown, so the draft
+    // is only offered to someone writing a research note
+    let initJournalEditor = null;
+    function openResearch() {
+        if (initJournalEditor) return;
+        // What was typed before a validation error sent the form back
+        const typed = {{ form_data.get('content', '')|tojson }};
+        const draft = (typed ? null : resumeDraft()) || {};
 
-    // Wait for BlockNote to load
-    const initJournalEditor = setInterval(() => {
-        if (window.initBlockNoteEditor) {
-            clearInterval(initJournalEditor);
+        {% set entry_type = form_data.get('entry_type') or 'observation' %}
+        window.initLabelPicker('entry-type-mount', {
+            kind: 'entry_type', name: 'entry_type', inputId: 'entry_type',
+            initialValue: draft.entry_type || {{ entry_type|tojson }},
+            initialLabel: draft.entry_type_label || {{ entry_type|label_text('entry_type')|tojson }}
+        });
 
-            // Initialize BlockNote for journal content
-            journalEditorInstance = window.initBlockNoteEditor('journalContentEditor', {
-                placeholder: 'Write your journal entry here... Type "/" for commands',
-                onChange: saveDraft,
-                savedLabel: 'Draft saved',
-                initialContent: initialContent
-            });
-
-            console.log('Journal BlockNote editor initialized');
-        }
-    }, 100);
+        // Wait for BlockNote to load
+        initJournalEditor = setInterval(() => {
+            if (window.initBlockNoteEditor) {
+                clearInterval(initJournalEditor);
+                window.initBlockNoteEditor('journalContentEditor', {
+                    placeholder: 'Write your journal entry here... Type "/" for commands',
+                    onChange: saveDraft,
+                    savedLabel: 'Draft saved',
+                    initialContent: typed || draft.content || ''
+                });
+            }
+        }, 100);
+    }
 
     // Timeout after 10 seconds
     setTimeout(() => {
-        clearInterval(initJournalEditor);
         if (!window.initBlockNoteEditor) {
+            clearInterval(initJournalEditor);
             console.error('BlockNote failed to load');
         }
     }, 10000);
@@ -347,8 +354,7 @@
 
     document.addEventListener('DOMContentLoaded', function() {
         {% if preset_company %}
-        // Auto-show pre-selected company, unless a resumed draft set its own
-        if (document.getElementById('company_id').value !== '{{ preset_company.id }}') return;
+        // Auto-show pre-selected company
         document.getElementById('companyDisplayInfo').textContent = '{{ preset_company.name }}{% if preset_company.ticker_symbol %} ({{ preset_company.ticker_symbol }}){% endif %}';
         document.getElementById('selectedCompanyInfo').style.display = 'block';
         document.getElementById('clearCompanyBtn').style.display = 'inline-block';
@@ -401,8 +407,9 @@
         document.getElementById('clearCompanyBtn').style.display = 'none';
     }
 
-    // Clear the draft once the form is sent
+    // Clear the draft once the research note is sent
     document.querySelector('form').addEventListener('submit', function () {
+        if (document.querySelector('input[name="entry_category"]:checked').value !== 'research') return;
         submitting = true;
         localStorage.removeItem(DRAFT_KEY);
     });
@@ -434,6 +441,7 @@
         document.getElementById('lesson_learned').required = category === 'mistake';
 
         document.getElementById('categoryHint').textContent = CATEGORY_HINTS[category];
+        if (category === 'research') openResearch();
     }
 
     document.querySelectorAll('input[name="entry_category"]').forEach(function (radio) {

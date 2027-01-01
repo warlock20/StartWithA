@@ -95,7 +95,7 @@
                     <span class="badge bg-success">{{ note.knowledge_type|replace('_', ' ')|title }}</span>
                     {% endif %}
                     {% if note.category %}
-                    <span class="badge bg-secondary">{{ note.category|label_text }}</span>
+                    <span class="badge bg-secondary">{{ note.category|label_text('wisdom_category') }}</span>
                     {% endif %}
                     {% if note.importance %}
                     <span class="badge bg-warning text-dark">Importance: {{ note.importance }}/10</span>

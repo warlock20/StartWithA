@@ -81,7 +81,7 @@
         window.initLabelPicker('category-mount', {
             kind: 'wisdom_category', name: 'category', inputId: 'category',
             initialValue: {{ (note.category or '')|tojson }},
-            initialLabel: {{ (note.category or '')|label_text|tojson }}
+            initialLabel: {{ (note.category or '')|label_text('wisdom_category')|tojson }}
         });
     });
 </script>

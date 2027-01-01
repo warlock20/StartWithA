@@ -24,7 +24,7 @@ class EntryLabel(db.Model):
     """One option in a label picker, e.g. the wisdom category 'Banking'.
 
     Entries store the value itself, not a foreign key, so a label can only be
-    deleted while nothing uses it (see app.services.entry_labels).
+    removed while nothing uses it (see app.services.entry_labels).
     """
     __tablename__ = 'entry_label'
 
@@ -33,6 +33,8 @@ class EntryLabel(db.Model):
     kind = db.Column(db.String(30), nullable=False)  # a key of entry_labels.KINDS
     value = db.Column(db.String(100), nullable=False)  # what the entry stores
     label = db.Column(db.String(100), nullable=False)  # what the user sees
+    # Removed from the list. The row stays, so the starters are added only once.
+    hidden = db.Column(db.Boolean, nullable=False, default=False)
     created_at = db.Column(db.DateTime, default=now_utc)
 
     __table_args__ = (

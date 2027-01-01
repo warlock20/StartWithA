@@ -27,7 +27,7 @@ _MIN_DATE_KEY = 0
 
 def type_label(key):
     """'thesis_drift' -> 'Thesis Drift'."""
-    return label_text(key)
+    return label_text(key, 'mistake_type')
 
 
 def valid_mistake_type(value):

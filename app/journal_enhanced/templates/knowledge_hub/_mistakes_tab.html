@@ -118,7 +118,7 @@
     {# ── List ── #}
     <section class="cc-mistake-card cc-mistake-list" aria-labelledby="mistake-list-title">
         <div class="cc-mistake-list-head">
-            <h2 id="mistake-list-title" class="cc-mistake-section-title">{{ (mv.mistake_type|label_text ~ ' mistakes') if mv.mistake_type else 'All mistakes' }}</h2>
+            <h2 id="mistake-list-title" class="cc-mistake-section-title">{{ (mv.mistake_type|label_text('mistake_type') ~ ' mistakes') if mv.mistake_type else 'All mistakes' }}</h2>
             <div class="cc-mistake-list-controls">
                 <select class="cc-filter-select" id="mistake-company-select" aria-label="Company">
                     <option value="">All companies</option>
@@ -167,7 +167,7 @@
                                     {% if mistake.cost_estimate %}
                                     <span class="mistake-cost-badge">{{ money(mistake.cost_estimate) }}</span>
                                     {% endif %}
-                                    <span class="cc-mistake-type-chip">{{ mistake.mistake_type|label_text }}</span>
+                                    <span class="cc-mistake-type-chip">{{ mistake.mistake_type|label_text('mistake_type') }}</span>
                                     {% if mistake.id in mistakes_with_criteria %}
                                     <span class="mistake-criterion-chip" id="added-chip-{{ mistake.id }}">
                                         <i class="bi bi-check-circle-fill"></i> Kill criterion added
@@ -259,7 +259,7 @@
         <div class="cc-mistake-empty">
             <h3>No mistakes match
                 {%- if search_query %} “{{ search_query }}”{% endif %}
-                {%- if mv.mistake_type %} in {{ mv.mistake_type|label_text }}{% endif %}
+                {%- if mv.mistake_type %} in {{ mv.mistake_type|label_text('mistake_type') }}{% endif %}
                 {%- if not search_query and not mv.mistake_type %} these filters{% endif %}</h3>
             <p>Try another word or clear the filters.</p>
             <a href="{{ url_for('journal_enhanced.knowledge_hub', type='mistake') }}" class="action-btn">Clear filters</a>

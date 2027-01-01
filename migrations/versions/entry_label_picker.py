@@ -23,6 +23,7 @@ def upgrade():
         sa.Column('kind', sa.String(length=30), nullable=False),
         sa.Column('value', sa.String(length=100), nullable=False),
         sa.Column('label', sa.String(length=100), nullable=False),
+        sa.Column('hidden', sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.Column('created_at', sa.DateTime(), nullable=True),
         sa.UniqueConstraint('user_id', 'kind', 'value', name='uq_entry_label_user_kind_value'),
     )

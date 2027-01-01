@@ -415,7 +415,7 @@
                 <div id="quickJournalEditorHost" class="mb-3"></div>
                 <div class="mb-3">
                     <label for="quickJournalType_button" class="form-label">Entry Type</label>
-                    <div id="quick-journal-type-mount"></div>
+                    <div id="quickJournalTypeHost"></div>
                 </div>
                 <div class="alert alert-danger d-none" id="quickJournalError"></div>
             </div>
@@ -576,8 +576,12 @@ function showQuickJournalModal() {
     new bootstrap.Modal(document.getElementById('quickJournalModal')).show();
 }
 
-document.addEventListener('DOMContentLoaded', function () {
-    window.initLabelPicker('quick-journal-type-mount', {
+// Each entry starts as an observation, so the picker is mounted afresh too
+let quickTypeRoot = null;
+document.getElementById('quickJournalModal').addEventListener('show.bs.modal', function () {
+    if (quickTypeRoot) quickTypeRoot.unmount();
+    document.getElementById('quickJournalTypeHost').innerHTML = '<div id="quick-journal-type-mount"></div>';
+    quickTypeRoot = window.initLabelPicker('quick-journal-type-mount', {
         kind: 'entry_type', name: 'entry_type', inputId: 'quickJournalType',
         initialValue: 'observation', initialLabel: 'Observation'
     });

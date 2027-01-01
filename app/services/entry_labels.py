@@ -69,11 +69,20 @@ class LabelError(ValueError):
     """The label can't be added or removed. The message may be shown to the user."""
 
 
-def label_text(value):
-    """A stored value as text: 'thesis_drift' -> 'Thesis Drift'. A name the user
-    typed keeps its own capitals ('CET1 ratio')."""
-    text = str(value or '').replace('_', ' ')
-    return text.title() if text.islower() else text
+# One-word keys from earlier forms that are no longer starters
+_OLD_KEYS = ('insight', 'mistake', 'success', 'process', 'custom')
+
+
+def label_text(value, kind):
+    """A stored value as text. The app's own keys are written out ('thesis_drift'
+    -> 'Thesis Drift'); a name the user typed is returned as it is."""
+    text = str(value or '')
+    starter = dict(KINDS[kind].starters).get(text)
+    if starter:
+        return starter
+    if text in _OLD_KEYS or re.fullmatch(r'[a-z]+(_[a-z]+)+', text):
+        return text.replace('_', ' ').title()
+    return text
 
 
 def _key(text):
@@ -116,22 +125,25 @@ def _rows(user_id, kind):
 def list_labels(user_id, kind):
     """The user's labels of one kind, sorted by name, with how often each is used.
 
-    An empty list starts from the kind's starters. A value already on an entry
-    is always included, so older entries keep their label.
+    A user without any rows, removed ones included, gets the kind's starters. A
+    value already on an entry is always included, so older entries keep their label.
     """
     usage = _usage(user_id, kind)
     rows = _rows(user_id, kind)
     pairs = list(KINDS[kind].starters) if not rows else []
     known = {row.value for row in rows} | {value for value, _ in pairs}
     reserved = {_key(value) for value in KINDS[kind].reserved}
-    pairs += [(value, label_text(value)) for value in usage
+    pairs += [(value, label_text(value, kind)) for value in usage
               if value not in known and _key(value) not in reserved]
-    if pairs:
+    used_again = [row for row in rows if row.hidden and row.value in usage]
+    for row in used_again:
+        row.hidden = False
+    if pairs or used_again:
         _insert(user_id, kind, pairs)
         db.session.commit()
         rows = _rows(user_id, kind)
     return [{'id': row.id, 'value': row.value, 'label': row.label, 'count': usage.get(row.value, 0)}
-            for row in sorted(rows, key=lambda row: row.label.casefold())]
+            for row in sorted(rows, key=lambda row: row.label.casefold()) if not row.hidden]
 
 
 def add_label(user_id, kind, name):
@@ -154,15 +166,19 @@ def add_label(user_id, kind, name):
     if row is None:
         row = EntryLabel(user_id=user_id, kind=kind, value=name, label=name)
         db.session.add(row)
+    elif row.hidden:
+        row.hidden = False
+        if row.value not in dict(KINDS[kind].starters):
+            row.value = row.label = name  # nothing uses it, so take the new spelling
     db.session.commit()
     return {'id': row.id, 'value': row.value, 'label': row.label,
             'count': _usage(user_id, kind).get(row.value, 0)}
 
 
 def delete_label(label):
-    """Delete a label that no entry uses."""
+    """Take a label that no entry uses off the user's list."""
     count = _usage(label.user_id, label.kind).get(label.value, 0)
     if count:
         raise LabelError(f'"{label.label}" is used by {count} {"entry" if count == 1 else "entries"}.')
-    db.session.delete(label)
+    label.hidden = True
     db.session.commit()
