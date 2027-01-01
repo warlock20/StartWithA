@@ -103,23 +103,41 @@ def _base_currency(user_id: int) -> str:
     return ((user.base_currency if user else None) or 'USD').upper()
 
 
+def _per_share(position: PortfolioPosition) -> Optional[Decimal]:
+    """A share's value in the reporting currency: today's price, else its cost while it has no price yet."""
+    for value in (position.current_price_base, position.average_cost_basis_base, position.average_cost_basis):
+        if value is not None:
+            return Decimal(str(value))
+    return None
+
+
+def _position_value(position: PortfolioPosition, shares=None) -> Optional[Decimal]:
+    """The shares' value from the share count, not current_value: recording a trade changes the count at
+    once, the stored value only at the next price refresh. None when a held position has no price or cost."""
+    shares = Decimal(str(position.total_shares if shares is None else shares or 0))
+    if not shares:
+        return Decimal(0)
+    per = _per_share(position)
+    return None if per is None else shares * per
+
+
+def _cash(user_id: int) -> Decimal:
+    user = db.session.get(User, user_id)
+    return Decimal(str(user.cash_balance)) if user is not None and user.cash_balance is not None else Decimal(0)
+
+
 def portfolio_value(user_id: int) -> Decimal:
     """The portfolio's value in the reporting currency: active positions plus cash."""
     total = Decimal(0)
     for position in PortfolioPosition.query.filter_by(user_id=user_id).all():
-        if not position.is_active:
-            continue
-        value = position.current_value_base if position.current_value_base is not None else position.current_value
-        if value is not None:
-            total += Decimal(str(value))
-    user = db.session.get(User, user_id)
-    if user is not None and user.cash_balance is not None:
-        total += Decimal(str(user.cash_balance))
-    return total
+        if position.is_active:
+            total += _position_value(position) or Decimal(0)
+    return total + _cash(user_id)
 
 
 def limit_currency(company: Company, position: Optional[PortfolioPosition]) -> str:
-    """The currency of a plan's limits, the one the stock trades in: the position's, else the ticker's.
+    """The currency of a plan's limits, the one the stock trades in: the position's, else the ticker's
+    exchange's when the suffix is a known one.
 
     The reporting currency (of the financial statements) is the last resort: a company reporting in
     TWD can trade as a USD ADR, and the nightly check skips a plan whose currency is not the quote's.
@@ -127,9 +145,8 @@ def limit_currency(company: Company, position: Optional[PortfolioPosition]) -> s
     """
     if position is not None and position.currency:
         return position.currency.upper()
-    if company.ticker_symbol:
-        return CurrencyService.detect_currency_from_ticker(company.ticker_symbol).upper()
-    return (company.reporting_currency or 'USD').upper()
+    known = CurrencyService.known_ticker_currency(company.ticker_symbol) if company.ticker_symbol else None
+    return (known or company.reporting_currency or 'USD').upper()
 
 
 # Input
@@ -149,20 +166,50 @@ def _tranches_input(raw) -> list:
     return raw
 
 
-def held_value(user_id: int, company_id: int) -> Decimal:
-    """What the shares of the company already held are worth today, in the reporting currency."""
+def held_value(user_id: int, company_id: int, on: date) -> Optional[Decimal]:
+    """What the shares held before a decision on `on` are worth today, in the reporting currency.
+
+    That day's purchases are left out: they count for the plan (_shares_before, counted_buys), so they
+    are part of what it buys. None when shares are held but have neither a price nor a cost.
+    """
     position = PortfolioPosition.query.filter_by(user_id=user_id, company_id=company_id).first()
     if position is None or not position.is_active:
         return Decimal(0)
-    value = position.current_value_base if position.current_value_base is not None else position.current_value
-    return Decimal(str(value)) if value is not None else Decimal(0)
+    return _position_value(position, _shares_before(user_id, company_id, on))
 
 
-def parse_plan(data: dict, currency: str, portfolio_total: Decimal, held: Decimal = Decimal(0)) -> tuple:
+def pct_target(pct: Decimal, total: Decimal, held: Decimal, cash: Decimal) -> Decimal:
+    """What to buy for the position to weigh pct% of the portfolio after buying.
+
+    Bought from cash, the total stays the same. Past the cash the app records a deposit for the
+    shortfall (CashService.update_after_transaction), which grows the total by as much: then
+    held + x = p * (total + x - cash), so x = (p * (total - cash) - held) / (1 - p).
+    """
+    p, cash = pct / 100, max(cash, Decimal(0))
+    buy = p * total - held
+    if buy > cash:
+        if p >= 1:
+            raise IntentError('At 100% every other holding would have to go. '
+                              'Enter a lower percentage or the target as an amount.')
+        buy = (p * (total - cash) - held) / (1 - p)
+    return buy.quantize(CENT)
+
+
+def pct_basis(data: dict, total: Decimal, held: Optional[Decimal], cash: Decimal) -> tuple:
+    """(total, held, cash) for a percentage target: the ones the form showed when it sends all three,
+    so a price refresh while the form was open does not change the target under its tranches."""
+    sent = [parse_decimal(data.get(k), 'portfolio value') for k in ('portfolio_basis', 'held_basis', 'cash_basis')]
+    if all(v is not None for v in sent) and sent[0] >= 0 and sent[1] >= 0:  # cash may be below 0
+        return tuple(sent)
+    return total, held, cash
+
+
+def parse_plan(data: dict, currency: str, portfolio_total: Decimal, held: Optional[Decimal] = Decimal(0),
+               cash: Decimal = Decimal(0)) -> tuple:
     """(target, [(amount, limit or None)]) from the sizing step. The tranches must add up to the target.
 
-    A percentage is the position's weight after buying: the target is that share of the portfolio
-    less what is already held (held is part of portfolio_total, and buying from cash leaves it the same).
+    A percentage is the position's weight after buying (pct_target): what is already held counts
+    towards it. held: held_value(...), None when the holding has no value to count.
     """
     pct = parse_decimal(data.get('target_pct'), 'percentage of the portfolio')
     if pct is not None:
@@ -170,7 +217,9 @@ def parse_plan(data: dict, currency: str, portfolio_total: Decimal, held: Decima
             raise IntentError('The percentage of the portfolio must be above 0 and at most 100.')
         if portfolio_total <= 0:
             raise IntentError('Your portfolio has no value yet. Enter the target as an amount.')
-        target = (portfolio_total * pct / 100 - held).quantize(CENT)
+        if held is None:
+            raise IntentError('This holding has no price or cost yet. Enter the target as an amount.')
+        target = pct_target(pct, portfolio_total, held, cash)
         if held > 0 and target <= 0:
             raise IntentError(f'You already hold {money(held, currency, 0)}, '
                               f'{held / portfolio_total * 100:.1f}% of the portfolio: at or above {pct.normalize():f}%.')
@@ -525,10 +574,11 @@ def create(user_id: int, company_id: int, data: dict, now: datetime, project=Non
     metric = data.get('limit_metric') or 'price'
     if metric not in LIMIT_METRICS:
         raise IntentError('Unknown limit.')
-    target, tranches = parse_plan(data, base, portfolio_value(user_id), held_value(user_id, company.id))
     decided_on = parse_date(data.get('decided_on'), 'decision date') or today
     if decided_on > today:
         raise IntentError('The decision date cannot be in the future.')
+    target, tranches = parse_plan(data, base, *pct_basis(
+        data, portfolio_value(user_id), held_value(user_id, company.id, decided_on), _cash(user_id)))
     currency = (parse_text(data.get('limit_currency')) or limit_currency(company, position)).upper()
     if len(currency) != 3 or not currency.isalpha():
         raise IntentError('Unknown currency.')
@@ -1249,13 +1299,14 @@ def sizing_context(user_id: int, company_id: int, today: date, dom_id: str, pric
     if position is not None and position.current_price is not None and (position.currency or '').upper() == currency:
         price = float(position.current_price)
     total = portfolio_value(user_id)
-    held = held_value(user_id, company.id)
+    held = held_value(user_id, company.id, today)
     return {
         'dom_id': dom_id, 'company_id': company.id, 'ticker': company.ticker_symbol or company.name,
         'base': base, 'base_symbol': CurrencyService.get_currency_symbol(base),
         'currency': currency, 'currency_symbol': CurrencyService.get_currency_symbol(currency),
         'price': price, 'price_url': price_url, 'portfolio_value': float(total),
-        'portfolio_label': money(total, base, 0), 'held': float(held), 'today': today.isoformat(),
+        'portfolio_label': money(total, base, 0), 'held': None if held is None else float(held),
+        'cash': float(_cash(user_id)), 'today': today.isoformat(),
         'review_on': (today + timedelta(days=REVIEW_DAYS)).isoformat(), 'review_days': REVIEW_DAYS,
         'rows': preset or [{'amount': '', 'limit': ''}], 'max_tranches': MAX_TRANCHES,
         'reasons': [(k, REASON_LABELS[k]) for k in REASON_KINDS if k != 'research_invest'],

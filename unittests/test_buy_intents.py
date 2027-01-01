@@ -147,12 +147,99 @@ def test_an_amount_target_is_what_to_buy_whatever_is_held(investor):
     assert intent.target_amount_base == Decimal('6000.00')
 
 
-def test_the_sizing_step_gets_what_is_held(investor):
+def test_the_sizing_step_gets_what_is_held_and_the_cash(investor):
     user, company = investor
     assert buy.sizing_context(user.id, company.id, TODAY, 'x')['held'] == 0
     _txn(user.id, company.id, 'BUY', DECIDED, 200, 10)
+    _txn(user.id, company.id, 'BUY', TODAY, 100, 10)
     _update(user.id, company.id, price=10)
-    assert buy.sizing_context(user.id, company.id, TODAY, 'x')['held'] == 2000.0
+    sizing = buy.sizing_context(user.id, company.id, TODAY, 'x')
+    assert (sizing['held'], sizing['cash']) == (2000.0, 100000.0)  # today's buy counts for the plan
+
+
+def test_a_purchase_on_the_decision_day_counts_for_the_plan_not_the_holding(investor):
+    """It fills the plan's first tranche, so taking it off the target too would count it twice."""
+    user, company = investor
+    _txn(user.id, company.id, 'BUY', TODAY, 200, 10)
+    _update(user.id, company.id, price=10)  # portfolio €102,000 with the cash
+    intent = buy.create(user.id, company.id, {'target_pct': '10', 'reason_kind': 'add_on_price'}, NOW)
+    assert intent.target_amount_base == Decimal('10200.00')
+    assert _rows(intent)[0].filled_base == Decimal('2000.00')  # €10,200 held at the end: 10%
+
+
+def test_the_holding_is_valued_from_today_s_shares_not_the_stored_value(investor):
+    """A trade recorded since the last price refresh changes the share count, not current_value."""
+    user, company = investor
+    _txn(user.id, company.id, 'BUY', DECIDED, 200, 10)
+    position = _update(user.id, company.id, price=10)
+    position.current_price_base = Decimal('10')
+    _txn(user.id, company.id, 'BUY', DECIDED, 300, 10)
+    position = _update(user.id, company.id)
+    assert position.total_shares == 500 and position.current_value_base == Decimal('2000')  # stale
+    assert buy.held_value(user.id, company.id, TODAY) == Decimal('5000')
+    assert buy.portfolio_value(user.id) == Decimal('105000')
+    intent = buy.create(user.id, company.id, {'target_pct': '10', 'reason_kind': 'add_on_price'}, NOW)
+    assert intent.target_amount_base == Decimal('5500.00')  # €10,500 less the €5,000 held
+
+
+def test_a_holding_with_no_price_yet_is_valued_at_cost(investor):
+    user, company = investor
+    _txn(user.id, company.id, 'BUY', DECIDED, 500, 10)
+    position = _update(user.id, company.id)
+    assert position.current_price is None and position.current_value_base is None
+    assert buy.held_value(user.id, company.id, TODAY) == Decimal('5000.00')
+    intent = buy.create(user.id, company.id, {'target_pct': '5', 'reason_kind': 'add_on_price'}, NOW)
+    assert intent.target_amount_base == Decimal('250.00')  # 5% of €105,000 less the €5,000 held
+
+
+def test_a_holding_with_neither_price_nor_cost_refuses_a_percentage(investor):
+    user, company = investor
+    _txn(user.id, company.id, 'BUY', DECIDED, 500, 10)
+    position = _update(user.id, company.id)
+    position.average_cost_basis = position.average_cost_basis_base = None
+    db.session.flush()
+    assert buy.held_value(user.id, company.id, TODAY) is None
+    assert buy.sizing_context(user.id, company.id, TODAY, 'x')['held'] is None
+    with pytest.raises(IntentError, match='no price or cost yet'):
+        buy.create(user.id, company.id, {'target_pct': '5', 'reason_kind': 'add_on_price'}, NOW)
+    intent = buy.create(user.id, company.id, {'target': '500', 'reason_kind': 'add_on_price'}, NOW)
+    assert intent.target_amount_base == Decimal('500.00')
+
+
+def test_a_percentage_target_uses_the_figures_the_form_showed(investor):
+    """A price refresh while the form is open does not move the target away from its tranches."""
+    user, company = investor
+    _txn(user.id, company.id, 'BUY', DECIDED, 200, 10)
+    _update(user.id, company.id, price=10)  # now €102,000 with €2,000 held
+    data = {'target_pct': '10', 'reason_kind': 'add_on_price', 'portfolio_basis': '101000.0',
+            'held_basis': '1000.0', 'cash_basis': '100000.0', 'tranches': [{'amount': '9100.00', 'limit': ''}]}
+    assert buy.create(user.id, company.id, data, NOW).target_amount_base == Decimal('9100.00')
+
+
+def test_a_percentage_beyond_the_cash_allows_for_the_deposit(investor):
+    """Past the cash a deposit is recorded for the rest, so the portfolio grows with the buy."""
+    user, company = investor
+    user.cash_balance = Decimal('0')
+    other = _make_company(user.id, name='Other AG', ticker='OTH.DE')
+    _txn(user.id, other.id, 'BUY', DECIDED, 900, 10)
+    _update(user.id, other.id, price=10)
+    _txn(user.id, company.id, 'BUY', DECIDED, 100, 10)
+    _update(user.id, company.id, price=10)  # €1,000 of €10,000
+    intent = buy.create(user.id, company.id, {'target_pct': '20', 'reason_kind': 'add_on_price'}, NOW)
+    assert intent.target_amount_base == Decimal('1250.00')  # €2,250 of €11,250 = 20%
+    with pytest.raises(IntentError, match='At 100% every other holding would have to go'):
+        buy.create(user.id, company.id, {'target_pct': '100', 'reason_kind': 'add_on_price'}, NOW,
+                   replace=True)
+
+
+@pytest.mark.parametrize('pct, total, held, cash, buy_amount', [
+    ('10', '100000', '2000', '100000', '8000.00'),   # from cash: the total stays
+    ('20', '10000', '1000', '0', '1250.00'),          # all of it a deposit
+    ('20', '11000', '1000', '1000', '1250.00'),       # €1,000 cash and a €250 deposit: €2,250 of €11,250
+    ('20', '10000', '1000', '-500', '1250.00'),       # cash below 0 counts as none
+])
+def test_pct_target(pct, total, held, cash, buy_amount):
+    assert buy.pct_target(Decimal(pct), Decimal(total), Decimal(held), Decimal(cash)) == Decimal(buy_amount)
 
 
 def test_a_frankfurt_listing_of_a_dollar_reporter_plans_in_euros(investor):

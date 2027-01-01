@@ -27,6 +27,7 @@ from app.models.portfolio import (ExchangeRate, PortfolioPosition, Transaction,
                                   update_portfolio_position_for_company)
 from app.services.currency_service import CurrencyService, ExchangeRateUnavailable
 from app.services.intelligence_engine import IntelligenceEngine
+from app.services.intents import buy as buy_intents
 from app.services.price_service import PriceService
 from app.services.transaction_service import TransactionService
 from app.utils.time_utils import now_utc
@@ -285,6 +286,23 @@ def test_a_new_position_takes_the_listing_s_currency_not_the_reporting_one(clien
     db.session.add(Transaction(
         user_id=uid, company_id=company.id, type='BUY', date=PAST, quantity=10, currency='EUR',
         price_per_share=Decimal('120'), price_per_share_base=Decimal('120'), exchange_rate=Decimal('1'),
+        fees=Decimal('0'), fees_base=Decimal('0')))
+    db.session.flush()
+    update_portfolio_position_for_company(company.id, uid)
+    assert PortfolioPosition.query.filter_by(user_id=uid, company_id=company.id).one().currency == 'EUR'
+
+
+def test_an_unknown_exchange_keeps_the_reporting_currency(client_logged_in, fx):
+    """OPAP.AT: .AT is not in the ticker map, so the reporting currency beats the USD default."""
+    client, uid = client_logged_in
+    assert CurrencyService.known_ticker_currency('OPAP.AT') is None
+    assert CurrencyService.detect_currency_from_ticker('OPAP.AT') == 'USD'
+    company = _make_company(uid, name='OPAP', ticker='OPAP.AT')
+    company.reporting_currency = 'EUR'
+    assert buy_intents.limit_currency(company, None) == 'EUR'
+    db.session.add(Transaction(
+        user_id=uid, company_id=company.id, type='BUY', date=PAST, quantity=10, currency='EUR',
+        price_per_share=Decimal('15'), price_per_share_base=Decimal('15'), exchange_rate=Decimal('1'),
         fees=Decimal('0'), fees_base=Decimal('0')))
     db.session.flush()
     update_portfolio_position_for_company(company.id, uid)
