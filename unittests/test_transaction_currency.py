@@ -23,9 +23,11 @@ import pytest
 
 from app import db
 from app.models import DecisionJournal, User
-from app.models.portfolio import ExchangeRate, Transaction, update_portfolio_position_for_company
+from app.models.portfolio import (ExchangeRate, PortfolioPosition, Transaction,
+                                  update_portfolio_position_for_company)
 from app.services.currency_service import CurrencyService, ExchangeRateUnavailable
 from app.services.intelligence_engine import IntelligenceEngine
+from app.services.price_service import PriceService
 from app.services.transaction_service import TransactionService
 from app.utils.time_utils import now_utc
 from conftest import _make_company
@@ -255,3 +257,35 @@ def test_a_nan_current_rate_is_never_cached_or_used(app_context, fx):
     with pytest.raises(ExchangeRateUnavailable):
         CurrencyService.get_exchange_rate('CHF', 'EUR', strict=True)
     assert ExchangeRate.query.count() == 0
+
+
+@pytest.mark.parametrize('ticker, currency', [
+    ('7K6.F', 'EUR'), ('SAP.DE', 'EUR'), ('AMR.BE', 'EUR'), ('AMR.MU', 'EUR'), ('AMR.SG', 'EUR'),
+    ('AMR', 'USD'), ('BRK.B', 'USD'), ('BP.L', 'GBP')])
+def test_the_ticker_names_the_currency_it_trades_in(ticker, currency):
+    assert CurrencyService.detect_currency_from_ticker(ticker) == currency
+
+
+def test_a_price_refresh_sets_the_position_currency_to_the_quote_s(chf_holder, monkeypatch):
+    """A position stored in the reporting currency takes the currency its price is quoted in."""
+    client, uid, company = chf_holder
+    position = PortfolioPosition.query.filter_by(user_id=uid, company_id=company.id).one()
+    position.currency = 'USD'
+    db.session.flush()
+    monkeypatch.setattr(PriceService, 'get_current_price_with_currency',
+                        staticmethod(lambda ticker: {'price': 41.5, 'currency': 'CHF'}))
+    assert PriceService.update_position_price(position, force=True)
+    assert (position.currency, position.current_price) == ('CHF', Decimal('41.5'))
+
+
+def test_a_new_position_takes_the_listing_s_currency_not_the_reporting_one(client_logged_in, fx):
+    client, uid = client_logged_in
+    company = _make_company(uid, name='Alpha Metallurgical Resources', ticker='7K6.F')
+    company.reporting_currency = 'USD'
+    db.session.add(Transaction(
+        user_id=uid, company_id=company.id, type='BUY', date=PAST, quantity=10, currency='EUR',
+        price_per_share=Decimal('120'), price_per_share_base=Decimal('120'), exchange_rate=Decimal('1'),
+        fees=Decimal('0'), fees_base=Decimal('0')))
+    db.session.flush()
+    update_portfolio_position_for_company(company.id, uid)
+    assert PortfolioPosition.query.filter_by(user_id=uid, company_id=company.id).one().currency == 'EUR'

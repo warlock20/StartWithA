@@ -133,8 +133,11 @@ class PriceService:
             if not company.reporting_currency:
                 company.reporting_currency = stock_currency
 
-            # Store native price (stock's trading currency)
+            # Store native price (stock's trading currency), and that currency with it: the reporting
+            # currency can differ (a US company listed in Frankfurt reports in USD, trades in EUR)
             position.current_price = native_price
+            if stock_currency:
+                position.currency = stock_currency.upper()
 
             # Convert to user's base currency
             user_base_currency = position.user.base_currency
@@ -289,6 +292,8 @@ class PriceService:
                 native_price = Decimal(str(price_data['price']))
                 stock_currency = price_data['currency']
                 position.current_price = native_price
+                if stock_currency:
+                    position.currency = stock_currency.upper()
 
                 # Auto-set company reporting_currency if not yet set
                 company = position.company

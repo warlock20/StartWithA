@@ -31,15 +31,22 @@
         var tpl = $('[data-bp-row-tpl]');
         var base = el.dataset.baseSymbol, symbol = el.dataset.symbol;
         var portfolio = Number(el.dataset.portfolio) || 0;
+        var held = Number(el.dataset.held) || 0;  // already held, part of the portfolio
         var max = Number(el.dataset.max) || 6;
         var state = { mode: 'amount', price: el.dataset.price ? Number(el.dataset.price) : null };
 
+        function heldPct() {
+            return (portfolio > 0 ? held / portfolio * 100 : 0).toFixed(1) + '%';
+        }
+
         function rows() { return Array.prototype.slice.call(rowsBox.querySelectorAll('.bp-tr')); }
 
+        // What to buy. A percentage is the position's weight after buying, so what is held counts
+        // towards it; at or above it the target is 0 or less.
         function target() {
             if (state.mode === 'pct') {
                 var p = num($('[data-bp-pct]').value);
-                return p === null || isNaN(p) ? null : portfolio * p / 100;
+                return p === null || isNaN(p) ? null : portfolio * p / 100 - held;
             }
             var t = num($('[data-bp-target]').value);
             return t === null || isNaN(t) ? null : t;
@@ -85,6 +92,10 @@
             if (t === null) {
                 box.textContent = money(base, sum) + ' planned. Enter the target.';
                 box.className = 'bp-sum bp-sum-bad';
+            } else if (t <= 0) {
+                box.textContent = 'You already hold ' + money(base, held) + ', ' + heldPct() +
+                    ' of the portfolio: at or above the target.';
+                box.className = 'bp-sum bp-sum-bad';
             } else {
                 var diff = t - sum;
                 box.textContent = money(base, sum) + ' of ' + money(base, t) + ' planned' +
@@ -92,8 +103,13 @@
                 box.className = 'bp-sum ' + (Math.abs(diff) < 1 ? 'bp-sum-ok' : 'bp-sum-bad');
             }
             if (state.mode === 'pct') {
-                $('[data-bp-pct-hint]').textContent = (t === null ? '' : '= ' + money(base, t) + ' ') +
-                    'of today\u2019s ' + money(base, portfolio) + ' portfolio';
+                var hint = 'of today\u2019s ' + money(base, portfolio) + ' portfolio';
+                if (t !== null) { hint = '= ' + money(base, t + held) + ' ' + hint; }
+                if (held > 0) {
+                    hint += '. You hold ' + money(base, held) + ' (' + heldPct() + ')' +
+                        (t !== null && t > 0 ? ', so ' + money(base, t) + ' to buy' : '');
+                }
+                $('[data-bp-pct-hint]').textContent = hint;
             }
             el.querySelectorAll('[data-bp-mode]').forEach(function (b) {
                 b.setAttribute('aria-pressed', b.dataset.bpMode === state.mode ? 'true' : 'false');
@@ -118,11 +134,11 @@
             else if (t.closest('[data-bp-all-now]')) {
                 var total = target();
                 rowsBox.innerHTML = '';
-                addRow(total ? String(Math.round(total * 100) / 100) : '', '');
+                addRow(total > 0 ? String(Math.round(total * 100) / 100) : '', '');
                 render();
             } else if (t.closest('[data-bp-split]')) {
                 var all = target(), list = rows(), k = list.length;
-                if (!all) { return; }
+                if (!(all > 0)) { return; }
                 var part = Math.floor(all / k);
                 list.forEach(function (row, i) {
                     row.querySelector('[data-bp-amount]').value =
@@ -176,11 +192,11 @@
             });
         });
         if (out.tranches.length === 1 && !out.tranches[0].amount) {
-            // One tranche with no amount: the whole target (the server rounds a % target to cents too)
+            // One tranche with no amount: the whole target, less what is held for a % target (the
+            // server rounds that to cents too)
             var pct = num(out.target_pct);
-            out.tranches[0].amount = pctMode
-                ? (pct ? (Math.round(Number(el.dataset.portfolio) * pct) / 100).toFixed(2) : '')
-                : out.target;
+            var buy = pct ? (Math.round(Number(el.dataset.portfolio) * pct) / 100) - (Number(el.dataset.held) || 0) : 0;
+            out.tranches[0].amount = pctMode ? (buy > 0 ? buy.toFixed(2) : '') : out.target;
         }
         return out;
     }

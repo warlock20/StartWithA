@@ -121,6 +121,55 @@ def test_target_as_a_percentage_of_the_portfolio(investor):
     assert intent.target_amount_base == Decimal('8000.00')  # 8% of €100,000 cash
 
 
+def test_a_percentage_target_counts_what_is_already_held(investor):
+    """10% of the portfolio with 2% held means buying 8% more, not 10%."""
+    user, company = investor
+    _txn(user.id, company.id, 'BUY', DECIDED, 200, 10)
+    _update(user.id, company.id, price=10)  # €2,000 held; portfolio €102,000 with the cash
+    intent = buy.create(user.id, company.id, {'target_pct': '10', 'reason_kind': 'add_on_price'}, NOW)
+    assert intent.target_amount_base == Decimal('8200.00')  # €10,200 less the €2,000 held
+    assert [r.amount_base for r in _rows(intent)] == [Decimal('8200.00')]
+
+
+def test_a_percentage_target_at_or_below_the_holding_is_refused(investor):
+    user, company = investor
+    _txn(user.id, company.id, 'BUY', DECIDED, 2000, 10)
+    _update(user.id, company.id, price=10)  # €20,000 held, 16.7% of €120,000
+    with pytest.raises(IntentError, match=r'already hold €20,000, 16.7% of the portfolio: at or above 10%'):
+        buy.create(user.id, company.id, {'target_pct': '10', 'reason_kind': 'add_on_price'}, NOW)
+
+
+def test_an_amount_target_is_what_to_buy_whatever_is_held(investor):
+    user, company = investor
+    _txn(user.id, company.id, 'BUY', DECIDED, 200, 10)
+    _update(user.id, company.id, price=10)
+    intent = buy.create(user.id, company.id, {'target': '6000', 'reason_kind': 'add_on_price'}, NOW)
+    assert intent.target_amount_base == Decimal('6000.00')
+
+
+def test_the_sizing_step_gets_what_is_held(investor):
+    user, company = investor
+    assert buy.sizing_context(user.id, company.id, TODAY, 'x')['held'] == 0
+    _txn(user.id, company.id, 'BUY', DECIDED, 200, 10)
+    _update(user.id, company.id, price=10)
+    assert buy.sizing_context(user.id, company.id, TODAY, 'x')['held'] == 2000.0
+
+
+def test_a_frankfurt_listing_of_a_dollar_reporter_plans_in_euros(investor):
+    """7K6.F reports in USD and trades in EUR: limits and today's price are in EUR."""
+    user, company = investor
+    amr = _make_company(user.id, name='Alpha Metallurgical Resources', ticker='7K6.F')
+    amr.reporting_currency = 'USD'
+    _txn(user.id, amr.id, 'BUY', DECIDED, 10, 120)
+    update_portfolio_position_for_company(amr.id, user.id)
+    position = PortfolioPosition.query.filter_by(user_id=user.id, company_id=amr.id).one()
+    position.current_price = Decimal('128')
+    db.session.flush()
+    assert position.currency == 'EUR'
+    sizing = buy.sizing_context(user.id, amr.id, TODAY, 'x')
+    assert (sizing['currency'], sizing['currency_symbol'], sizing['price']) == ('EUR', '€', 128.0)
+
+
 def test_at_most_six_tranches(investor):
     user, company = investor
     with pytest.raises(IntentError, match='at most 6'):
