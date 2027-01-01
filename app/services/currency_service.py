@@ -227,22 +227,24 @@ class CurrencyService:
         Returns:
             str: ISO 4217 currency code (e.g., 'USD', 'EUR', 'GBP')
         """
+        return cls.known_ticker_currency(ticker_symbol) or 'USD'
+
+    @classmethod
+    def known_ticker_currency(cls, ticker_symbol: str):
+        """The currency of the ticker's exchange, or None for a suffix not in TICKER_CURRENCY_MAP.
+
+        No suffix, or a one-letter share class (BRK.B), is a US listing. Callers with a better
+        source than the USD default (a reporting currency) use this and fall back to it.
+        """
         if not ticker_symbol:
-            return 'USD'
-
+            return None
         ticker = ticker_symbol.upper().strip()
-
-        # Check for exchange suffix (check non-empty suffixes first)
         for suffix, currency in cls.TICKER_CURRENCY_MAP.items():
             if suffix != '' and ticker.endswith(suffix):
                 return currency
-
-        # Check if US stock (no suffix or share class like BRK.B)
         if '.' not in ticker or (ticker.count('.') == 1 and len(ticker.split('.')[-1]) == 1):
             return 'USD'
-
-        # Default to USD if no match
-        return 'USD'
+        return None
 
     @classmethod
     def get_currency_symbol(cls, currency: str) -> str:

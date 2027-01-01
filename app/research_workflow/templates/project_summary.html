@@ -367,6 +367,8 @@ const SummaryPage = {
         const fields = { tranches: JSON.stringify(plan.tranches), review_on: plan.review_on };
         if (plan.limit_currency) fields.limit_currency = plan.limit_currency;
         if (plan.target_pct) fields.target_pct = plan.target_pct; else fields.target = plan.target;
+        // The figures a % target was worked out from (buy-plan.js)
+        ['portfolio_basis', 'held_basis', 'cash_basis'].forEach(k => { if (plan[k] !== undefined) fields[k] = plan[k]; });
         return fields;
     },
 

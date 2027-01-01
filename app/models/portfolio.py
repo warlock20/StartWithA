@@ -768,16 +768,15 @@ def update_portfolio_position_for_company(company_id, user_id, last_transaction_
         last_transaction_date = last_txn.date if last_txn else None
 
     # Position currency = the currency current_price is quoted in, which the price refresh sets from
-    # the quote. Until then (a new position) guess from the ticker's exchange, not the reporting
-    # currency: a US company listed in Frankfurt (7K6.F) reports in USD but trades in EUR. Not a
-    # falsy check: the autoflush above has already given a new position the column default.
+    # the quote. Until then (a new position) guess from the ticker's exchange when the suffix is a
+    # known one, not the reporting currency first: a US company listed in Frankfurt (7K6.F) reports
+    # in USD but trades in EUR. An unknown suffix (OPAP.AT) takes the reporting currency, then USD.
+    # Not a falsy check: the autoflush above has already given a new position the column default.
     company = Company.query.get(company_id)
     if company and (is_new or not position.currency):
         from app.services.currency_service import CurrencyService
-        if company.ticker_symbol:
-            position.currency = CurrencyService.detect_currency_from_ticker(company.ticker_symbol)
-        elif company.reporting_currency:
-            position.currency = company.reporting_currency
+        position.currency = (CurrencyService.known_ticker_currency(company.ticker_symbol)
+                             or company.reporting_currency or 'USD').upper()
 
     # Update position data (FIFO results are now in user's base currency)
     position.total_shares = total_shares
