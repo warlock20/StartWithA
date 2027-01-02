@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 
 GATHER_SOFT_LIMIT = 300
 EXTRACT_SOFT_LIMIT = 240
-ANALYZE_SOFT_LIMIT = 300
+ANALYZE_SOFT_LIMIT = 900  # Gemini 4 Carbon can think for several minutes; Google advises 15
 RETRY_COUNTDOWN = 15
 
 
@@ -63,6 +63,16 @@ def _extract_failed(source_id, message):
     if source is not None and source.extract_status != 'done':
         source.extract_status, source.error = 'failed', message[:2000]
         db.session.commit()
+
+
+def _sweep_own_files():
+    """Delete old downloads on this worker's disk. The reaper task runs on the main worker, which
+    can't see the files of a separate AI check worker. A failed sweep never stops a check."""
+    try:
+        sweep_stale_run_files()
+    except Exception:
+        db.session.rollback()
+        logger.exception('AI check: could not sweep old downloads')
 
 
 def _gather(run_id, gaps, final_attempt):
@@ -101,6 +111,7 @@ def ai_check_gather_task(self, run_id, gaps=None):
     with app.app_context():
         final = self.request.retries >= self.max_retries
         try:
+            _sweep_own_files()
             _gather(run_id, gaps, final_attempt=final)
         except SoftTimeLimitExceeded:
             _fail_run(run_id, 'gathering', 'Gathering sources took too long.')

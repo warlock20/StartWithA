@@ -36,7 +36,7 @@ LEGACY_MODELS = {'gather': 'claude-sonnet-5', 'extract': 'claude-sonnet-5', 'ana
 
 # Gather needs web search and function tools in one call: Claude, Gemini 3 or Gemini 4 (not 2.5).
 _SEARCHERS = ('claude-sonnet-5', 'claude-opus-5', 'gemini-3-flash-preview', 'gemini-3.1-pro-preview',
-              'gemini-4-argon', 'gemini-3.8-flash')
+              'gemini-4-carbon', 'gemini-3.8-flash')
 # gemini-3.5-flash-lite: search plus functions unconfirmed, so it reads but doesn't gather.
 _READERS = _SEARCHERS + ('gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.5-pro', 'deepseek-flash', 'deepseek-v4-pro')
 # Quick may search and read documents in the same call, so it needs what Gather needs.
@@ -51,7 +51,7 @@ TEXT_ONLY = {'deepseek-flash', 'deepseek-v4-pro'}  # reads PDF text without layo
 MODEL_LABELS = {
     'claude-sonnet-5': 'Claude Sonnet 5', 'claude-opus-5': 'Claude Opus 5',
     'gemini-3-flash-preview': 'Gemini 3 Flash (Legacy)', 'gemini-3.1-pro-preview': 'Gemini 3.1 Pro',
-    'gemini-4-argon': 'Gemini 4 Argon', 'gemini-3.8-flash': 'Gemini 3.8 Flash',
+    'gemini-4-carbon': 'Gemini 4 Carbon', 'gemini-3.8-flash': 'Gemini 3.8 Flash',
     'gemini-3.5-flash-lite': 'Gemini 3.5 Flash Lite',
     'gemini-2.5-flash': 'Gemini 2.5 Flash', 'gemini-2.5-pro': 'Gemini 2.5 Pro',
     'deepseek-flash': 'DeepSeek V4 Flash', 'deepseek-v4-pro': 'DeepSeek V4 Pro',
@@ -62,7 +62,7 @@ MIN_SEARCH_BUDGET, MAX_SEARCH_BUDGET = 1, 10
 PROVIDER_NAMES = {'claude': 'Claude', 'gemini': 'Gemini', 'deepseek': 'DeepSeek'}
 # Old or alternative spellings users may have saved.
 _ALIASES = {'deepseek-chat': 'deepseek-flash', 'deepseek-reasoner': 'deepseek-flash',
-            'deepseek-v4-flash': 'deepseek-flash'}
+            'deepseek-v4-flash': 'deepseek-flash', 'gemini-4-argon': 'gemini-4-carbon'}
 
 
 def canonical(name):
@@ -156,7 +156,8 @@ def run_search_budget(run):
 
 
 def stage_model(run, stage):
-    return (run.models or {}).get(stage) or LEGACY_MODELS[stage]
+    """The model that runs `stage` of this run. A retired id frozen on the run resolves to its replacement."""
+    return canonical((run.models or {}).get(stage) or LEGACY_MODELS[stage])
 
 
 def setup_summary(run):

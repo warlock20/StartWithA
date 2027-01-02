@@ -40,6 +40,8 @@
   const cfg = {
     endpointBase: root.dataset.endpointBase || '/companion',
     researchBase: '/research/workflow/companion',
+    // How long to wait for an answer (Config.COMPANION_WAIT_SECONDS).
+    waitMs: (toInt(root.dataset.waitSeconds) || 690) * 1000,
     focus: {
       type: root.dataset.focusType || '',
       company_id: toInt(root.dataset.focusCompanyId),
@@ -68,6 +70,7 @@
 
     endpointBase: cfg.endpointBase,
     researchBase: cfg.researchBase,
+    waitMs: cfg.waitMs,
     focus: cfg.focus,
     projectId: cfg.focus.project_id,   // research-only helpers (wrap-up)
     stepIndex: cfg.focus.step || 0,
@@ -188,7 +191,7 @@
     },
 
     // Poll the companion task until completed/failed. Returns the answer or null.
-    async pollAnswer(taskId, intervalMs = 1200, timeoutMs = 90000) {
+    async pollAnswer(taskId, intervalMs = 1200, timeoutMs = this.waitMs) {
       const deadline = Date.now() + timeoutMs;
       while (Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, intervalMs));
@@ -226,10 +229,9 @@
       if (!p || !p.taskId) return;
 
       // Always allow one status check (a finished task returns instantly), but
-      // bound the polling loop to ~3 min from when it started so a lost worker
-      // can't spin forever.
-      const AGE_CAP = 3 * 60 * 1000;
-      const remaining = Math.max(2000, AGE_CAP - (Date.now() - (p.startedAt || 0)));
+      // bound the polling loop to the normal wait from when it started so a lost
+      // worker can't spin forever.
+      const remaining = Math.max(2000, this.waitMs - (Date.now() - (p.startedAt || 0)));
 
       this.showTyping();
       this.pollAnswer(p.taskId, 1200, remaining).then((result) => {

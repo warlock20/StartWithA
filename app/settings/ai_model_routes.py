@@ -90,7 +90,7 @@ def _get_available_models():
     # Gemini models
     if config.is_provider_available(AIProvider.GEMINI):
         models.extend([
-            {'id': 'gemini-4-argon', 'name': 'Gemini 4 Argon', 'provider': 'gemini'},
+            {'id': 'gemini-4-carbon', 'name': 'Gemini 4 Carbon', 'provider': 'gemini'},
             {'id': 'gemini-3.8-flash', 'name': 'Gemini 3.8 Flash', 'provider': 'gemini'},
             {'id': 'gemini-3.6-flash', 'name': 'Gemini 3.6 Flash', 'provider': 'gemini'},
             {'id': 'gemini-3.5-flash-lite', 'name': 'Gemini 3.5 Flash Lite', 'provider': 'gemini'},
@@ -117,10 +117,16 @@ def _get_available_models():
     return models
 
 
+def _ai_check_choice(user_id, stage):
+    """The user's saved model for a stage, or None. A retired id shows as its replacement."""
+    saved = my_setup_choice(user_id, stage)
+    return canonical(saved) if saved else None
+
+
 def _ai_check_rows(user_id):
     return [{
         'stage': stage, 'title': STAGE_TITLES[stage], 'category': PREF_PREFIX + stage,
-        'options': stage_options(stage), 'current': my_setup_choice(user_id, stage),
+        'options': stage_options(stage), 'current': _ai_check_choice(user_id, stage),
         'default_label': model_label(stage_default(stage)),
     } for stage in STAGES]
 
@@ -186,7 +192,7 @@ def ai_model_settings():
         cat['models'] = _models_for(cat['name'], available_models)
         pref = user_prefs.get(cat['name'])
         if pref:
-            cat['user_model'] = pref.model_override
+            cat['user_model'] = canonical(pref.model_override)  # a retired id shows as its replacement
             cat['user_provider'] = pref.provider_override
         else:
             cat['user_model'] = None
