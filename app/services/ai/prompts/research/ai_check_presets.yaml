@@ -18,7 +18,7 @@ presets:
     label: "Gemini"
     gather: "gemini-3.8-flash"
     extract: "gemini-3.8-flash"
-    analyze: "gemini-4-argon"
+    analyze: "gemini-4-carbon"
     quick: "gemini-3.8-flash"
   claude:
     label: "Claude"

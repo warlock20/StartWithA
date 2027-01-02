@@ -407,7 +407,7 @@ def resolve_model_provider(
 
 # Display-friendly model names (model_id → label)
 _MODEL_DISPLAY_NAMES = {
-    'gemini-4-argon': 'Gemini 4 Argon',
+    'gemini-4-carbon': 'Gemini 4 Carbon',
     'gemini-3.8-flash': 'Gemini 3.8 Flash',
     'gemini-3.6-flash': 'Gemini 3.6 Flash',
     'gemini-3.5-flash-lite': 'Gemini 3.5 Flash Lite',

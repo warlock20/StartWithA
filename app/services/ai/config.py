@@ -70,7 +70,7 @@ class AIModel(Enum):
     Updated: October 2026 - Includes Gemini 4.x, 3.x and 2.5.x series
     """
     # Gemini 4.x
-    GEMINI_4_ARGON = ("gemini-4-argon", AIProvider.GEMINI)             # Frontier model; thinking counts toward max_output_tokens
+    GEMINI_4_CARBON = ("gemini-4-carbon", AIProvider.GEMINI)           # Frontier model; thinking counts toward max_output_tokens
 
     # Gemini 3.x (stable)
     GEMINI_38_FLASH = ("gemini-3.8-flash", AIProvider.GEMINI)          # Default Flash
@@ -124,7 +124,8 @@ class AIModel(Enum):
         """
         model_map = {
             # Gemini 4.x / 3.x (stable)
-            'gemini-4-argon': cls.GEMINI_4_ARGON,
+            'gemini-4-carbon': cls.GEMINI_4_CARBON,
+            'gemini-4-argon': cls.GEMINI_4_CARBON,  # Retired by the API; saved preferences still resolve
             'gemini-3.8-flash': cls.GEMINI_38_FLASH,
             'gemini-3.6-flash': cls.GEMINI_36_FLASH,
             'gemini-3.5-flash-lite': cls.GEMINI_35_FLASH_LITE,
