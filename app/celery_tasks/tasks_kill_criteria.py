@@ -27,9 +27,11 @@ from app.celery_tasks.base import TaskFailed, background_task
 from app.models import User
 from app.models.idea_pipeline import KillChecklist, MistakeLog
 from app.services.kill_criterion_suggester import NoUsableSuggestion, suggest_kill_criteria
+from config import Config
 
 
-@background_task(soft_time_limit=120)
+@background_task(
+    soft_time_limit=Config.KILL_CRITERION_SOFT_TIME_LIMIT, time_limit=Config.KILL_CRITERION_HARD_TIME_LIMIT)
 def suggest_kill_criterion_task(self, task, user_id, mistake_id, checklist_id):
     """Suggest 1-3 kill questions for a mistake and charge the AI tokens used."""
     mistake = MistakeLog.query.filter_by(id=mistake_id, user_id=user_id).first()

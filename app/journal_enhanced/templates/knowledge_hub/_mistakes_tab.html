@@ -14,6 +14,7 @@
      data-default-checklist-id="{{ default_checklist_id|tojson|forceescape }}"
      data-manage-url="{{ url_for('ideas.manage_kill_checklists') }}"
      data-usage-url="{{ url_for('settings.account') }}"
+     data-wait-seconds="{{ config.KILL_CRITERION_WAIT_SECONDS }}"
      data-suggest-for="{{ (suggest_mistake.id if suggest_mistake else None)|tojson|forceescape }}">
 
     {% set suggest_on = ai_event_on('kill_criterion_suggestion') %}

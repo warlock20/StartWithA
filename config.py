@@ -138,6 +138,14 @@ class Config:
     COMPANION_HARD_TIME_LIMIT = COMPANION_SOFT_TIME_LIMIT + 60
     COMPANION_WAIT_SECONDS = COMPANION_HARD_TIME_LIMIT + 30
 
+    # 9c-3. KILL CRITERION SUGGESTION TIMEOUTS
+    # One model call, so less time than a companion answer. The status endpoint calls a task dead
+    # after the stall limit (the hard limit plus time in the queue), and the page waits past that.
+    KILL_CRITERION_SOFT_TIME_LIMIT = int(os.environ.get('KILL_CRITERION_SOFT_TIME_LIMIT', 300))
+    KILL_CRITERION_HARD_TIME_LIMIT = KILL_CRITERION_SOFT_TIME_LIMIT + 30
+    KILL_CRITERION_STALL_SECONDS = KILL_CRITERION_HARD_TIME_LIMIT + 150
+    KILL_CRITERION_WAIT_SECONDS = KILL_CRITERION_STALL_SECONDS + 30
+
     # 9d. AI CHECK RUN CAP
     # AI check runs are large (hundreds of thousands of tokens), so they are not
     # charged to the per-user AI token budget; instead each user may start at

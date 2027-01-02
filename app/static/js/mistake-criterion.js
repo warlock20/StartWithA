@@ -12,7 +12,8 @@
     if (!root) return;
 
     var POLL_MS = 2000;
-    var GIVE_UP_MS = 90000;
+    // Config.KILL_CRITERION_WAIT_SECONDS: longer than the task may run.
+    var GIVE_UP_MS = (parseInt(root.getAttribute('data-wait-seconds'), 10) || 510) * 1000;
     var THRESHOLD_LABELS = { numerical: 'Numerical threshold', qualitative: 'Qualitative' };
     var CONFIDENCE_LABELS = { high: 'High confidence', medium: 'Medium confidence', low: 'Low confidence' };
 

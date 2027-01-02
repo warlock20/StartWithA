@@ -32,8 +32,7 @@ from app.services.kill_criterion_suggester import (
     add_suggested_criterion, default_kill_checklist,
     undo_suggested_criterion,
 )
-
-SUGGESTION_STALL_SECONDS = 300
+from config import Config
 
 
 def _json_object():
@@ -120,7 +119,7 @@ def suggest_criterion(mistake_id):
 def suggest_criterion_status(task_id):
     """Poll a kill-criterion suggestion task."""
     owned_or_404(BackgroundTask, task_id)
-    BackgroundTaskService.fail_if_stalled(task_id, current_user.id, SUGGESTION_STALL_SECONDS)
+    BackgroundTaskService.fail_if_stalled(task_id, current_user.id, Config.KILL_CRITERION_STALL_SECONDS)
     task = owned_or_404(BackgroundTask, task_id)
     db.session.refresh(task)
     return jsonify(BackgroundTaskService.poll_payload(task, BackgroundTaskService.stored_result(task)))
