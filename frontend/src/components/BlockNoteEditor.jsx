@@ -14,9 +14,11 @@ export function BlockNoteEditor({
   onSave,
   onSelectionChange,
   placeholder = "Start your research here... Type '/' for commands",
-  editorId = "blocknote-editor"
+  editorId = "blocknote-editor",
+  showSaveStatus = true,
+  savedLabel = null // e.g. "Draft saved"; the badge then waits for the first save
 }) {
-  const [saveStatus, setSaveStatus] = useState("saved");
+  const [saveStatus, setSaveStatus] = useState(savedLabel ? null : "saved");
   const saveTimerRef = useRef(null);
 
   // Create editor instance
@@ -118,7 +120,7 @@ export function BlockNoteEditor({
   return (
     <div className="blocknote-editor-wrapper" id={editorId}>
       {/* Save status indicator */}
-      <div
+      {showSaveStatus && saveStatus && <div
         className={`editor-status ${saveStatus}`}
         style={{
           position: "absolute",
@@ -139,7 +141,7 @@ export function BlockNoteEditor({
         {saveStatus === "saved" && (
           <>
             <span>✓</span>
-            <span>Saved</span>
+            <span>{savedLabel || "Saved"}</span>
           </>
         )}
         {saveStatus === "saving" && (
@@ -154,7 +156,7 @@ export function BlockNoteEditor({
             <span>Error</span>
           </>
         )}
-      </div>
+      </div>}
 
       {/* BlockNote Editor - SIMPLE! */}
       <BlockNoteView editor={editor} theme="light" />

@@ -46,6 +46,7 @@ css_core = Bundle(
     'css/modules/_alerts.css',
     'css/modules/_cards.css',
     'css/modules/_card-system.css',
+    'css/modules/_label-picker.css',
     'css/modules/_navigation.css',
     'css/modules/_sidebar.css',
 

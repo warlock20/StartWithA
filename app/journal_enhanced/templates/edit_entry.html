@@ -27,23 +27,8 @@
                                 placeholder="Optional - summarize your entry">
                         </div>
                         <div class="col-md-4">
-                            <label for="entry_type" class="form-label">Entry Type</label>
-                            <select class="form-select" id="entry_type" name="entry_type">
-                                <option value="observation" {{ 'selected' if entry.entry_type == 'observation' else '' }}>Observation</option>
-                                {% if entry.entry_type == 'thesis_update' %}
-                                <option value="thesis_update" selected>Thesis Update</option>
-                                {% endif %}
-                                <option value="question" {{ 'selected' if entry.entry_type == 'question' else '' }}>Question</option>
-                                <option value="insight" {{ 'selected' if entry.entry_type == 'insight' else '' }}>Insight</option>
-                                <option value="lesson_learned" {{ 'selected' if entry.entry_type == 'lesson_learned' else '' }}>Lesson Learned</option>
-                                <option value="market_thought" {{ 'selected' if entry.entry_type == 'market_thought' else '' }}>Market Thought</option>
-                                <option value="meeting_notes" {{ 'selected' if entry.entry_type == 'meeting_notes' else '' }}>Meeting Notes</option>
-                                <option value="earnings_reaction" {{ 'selected' if entry.entry_type == 'earnings_reaction' else '' }}>Earnings Reaction</option>
-                                <option value="news_analysis" {{ 'selected' if entry.entry_type == 'news_analysis' else '' }}>News Analysis</option>
-                                <option value="red_flag" {{ 'selected' if entry.entry_type == 'red_flag' else '' }}>Red Flag</option>
-                                <option value="green_flag" {{ 'selected' if entry.entry_type == 'green_flag' else '' }}>Green Flag</option>
-                                <option value="must_exit" {{ 'selected' if entry.entry_type == 'must_exit' else '' }}>Must Exit</option>
-                            </select>
+                            <label for="entry_type_button" class="form-label">Entry Type</label>
+                            <div id="entry-type-mount"></div>
                         </div>
                     </div>
 
@@ -74,7 +59,7 @@
                                 </div>
                             </div>
                         </div>
-                        <div class="col-md-6" id="sourceField">
+                        <div class="col-md-6">
                             <label for="source" class="form-label">Source</label>
                             <input type="text" class="form-control" id="source" name="source"
                                 value="{{ entry.source or '' }}"
@@ -96,51 +81,6 @@
                         <label class="form-label">Hashtags</label>
                         <div id="hashtag-autocomplete-mount"></div>
                         <small class="text-muted">Enter hashtags with # for easy searching</small>
-                    </div>
-
-                    <!-- Advanced Fields (for Observation type) -->
-                    <div id="advancedFields" style="display: {{ 'block' if entry.entry_type == 'observation' else 'none' }};">
-                        <!-- Key Insight -->
-                        <div class="mb-3">
-                            <label for="key_insight" class="form-label">Key Insight</label>
-                            <input type="text" class="form-control" id="key_insight" name="key_insight"
-                                value="{{ entry.key_insight or '' }}"
-                                placeholder="What's the main takeaway?">
-                        </div>
-
-                        <!-- Sentiment and Conviction -->
-                        <div class="row mb-3">
-                            <div class="col-md-6">
-                                <label for="sentiment" class="form-label">Sentiment</label>
-                                <select class="form-select" id="sentiment" name="sentiment">
-                                    <option value="">Select sentiment</option>
-                                    <option value="bullish" {{ 'selected' if entry.sentiment == 'bullish' else '' }}>Bullish</option>
-                                    <option value="neutral" {{ 'selected' if entry.sentiment == 'neutral' else '' }}>Neutral</option>
-                                    <option value="bearish" {{ 'selected' if entry.sentiment == 'bearish' else '' }}>Bearish</option>
-                                    <option value="uncertain" {{ 'selected' if entry.sentiment == 'uncertain' else '' }}>Uncertain</option>
-                                </select>
-                            </div>
-                            <div class="col-md-6">
-                                <label for="conviction" class="form-label">Conviction Level (1-10)</label>
-                                <input type="number" class="form-control" id="conviction" name="conviction"
-                                    value="{{ entry.conviction_level or '' }}"
-                                    min="1" max="10" placeholder="How confident are you?">
-                            </div>
-                        </div>
-
-                        <!-- Action Items and Questions -->
-                        <div class="row mb-3">
-                            <div class="col-md-6">
-                                <label for="action_items" class="form-label">Action Items</label>
-                                <textarea class="form-control" id="action_items" name="action_items" rows="3"
-                                    placeholder="One per line">{% if entry.action_items %}{{ entry.action_items | join('\n') }}{% endif %}</textarea>
-                            </div>
-                            <div class="col-md-6">
-                                <label for="questions_raised" class="form-label">Questions Raised</label>
-                                <textarea class="form-control" id="questions_raised" name="questions_raised" rows="3"
-                                    placeholder="One per line">{% if entry.questions_raised %}{{ entry.questions_raised | join('\n') }}{% endif %}</textarea>
-                            </div>
-                        </div>
                     </div>
 
                     <!-- File Attachments -->
@@ -212,6 +152,7 @@
 {% block scripts %}
 {{ super() }}
 <script defer src="{{ url_for('static', filename='js/dist/company-search.bundle.js') }}"></script>
+<script defer src="{{ url_for('static', filename='js/dist/label-picker.bundle.js') }}"></script>
 <script>
     // Initialize Hashtag Autocomplete React island.
     // Must wait for DOMContentLoaded — the bundle is deferred, so it has not
@@ -224,6 +165,19 @@
                 initialValue: {{ ('#' ~ (entry.tags | join(' #')) if entry.tags else '') | tojson | safe }},
                 placeholder: 'e.g., #accountingtips #cfaprep #financialratios',
                 className: 'form-control'
+            });
+        }
+        if (window.initLabelPicker) {
+            window.initLabelPicker('entry-type-mount', {
+                kind: 'entry_type', name: 'entry_type', inputId: 'entry_type',
+                initialValue: {{ entry.entry_type|tojson }},
+                initialLabel: {{ entry.entry_type|label_text('entry_type')|tojson }},
+                // A note can still be turned into a finding
+                extraOptions: [
+                    { value: 'red_flag', label: 'Red Flag' },
+                    { value: 'green_flag', label: 'Green Flag' },
+                    { value: 'must_exit', label: 'Must Exit' }
+                ]
             });
         }
     });
@@ -270,31 +224,6 @@
             console.error('Editor instance not available for content capture');
         }
         // Don't prevent default - allow form submission to continue
-    });
-
-    // Handle entry type changes
-    document.getElementById('entry_type').addEventListener('change', function(e) {
-        const entryType = e.target.value;
-        const advancedFields = document.getElementById('advancedFields');
-        const sourceField = document.getElementById('sourceField');
-
-        if (entryType === 'observation') {
-            // Show all fields for observations
-            advancedFields.style.display = 'block';
-            sourceField.style.display = 'block';
-        } else {
-            // Hide advanced fields for other entry types
-            advancedFields.style.display = 'none';
-            sourceField.style.display = 'none';
-
-            // Clear advanced field values when hidden
-            document.getElementById('key_insight').value = '';
-            document.getElementById('action_items').value = '';
-            document.getElementById('questions_raised').value = '';
-            document.getElementById('sentiment').value = '';
-            document.getElementById('conviction').value = '';
-            document.getElementById('source').value = '';
-        }
     });
 
     // Company selection callbacks (modal provided by company-search React island)

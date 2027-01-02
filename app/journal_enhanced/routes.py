@@ -17,14 +17,14 @@
 from flask import render_template, request, redirect, url_for, flash, jsonify, send_from_directory, abort, session, current_app
 from flask_login import current_user, login_required
 from app import db
-from app.models import (JournalEntry, ThesisEvolution, LearningNote,
-                       JournalTemplate, JournalAttachment, Company,
+from app.models import (JournalEntry, ThesisEvolution, LearningNote, EntryLabel,
+                       JournalAttachment, Company,
                        ResearchProject, MistakeLog)
 from app.journal_enhanced import journal_enhanced_bp
 from app.journal_enhanced.utils import (extract_tags_from_content, get_related_entries,
                                        companies_with_notes, get_company_knowledge_summary)
 from app.utils.time_utils import now_utc, parse_date_to_date_object
-from app.utils.response_utils import json_success
+from app.utils.response_utils import json_error, json_not_found, json_success
 from app.utils.blocknote_utils import blocknote_to_text
 from app.models.idea_pipeline import KillChecklist
 from app.services.kill_criterion_suggester import default_kill_checklist, mistake_ids_with_criteria
@@ -33,6 +33,7 @@ from app.services.monitor_registry import EVENTS
 from app.services.monitor_schedule import OFF_MESSAGE, SETTINGS_LINK_TEXT, event_enabled
 from app.utils.decorators import json_errors
 from app.utils.auth_utils import owned_or_404
+from app.services.entry_labels import KINDS, LabelError, add_label, delete_label, list_labels
 from app.services.findings import (
     FINDING_TYPES, MUST_EXIT, MUST_EXIT_NEEDS_COMPANY_MESSAGE, LastExitRuleError,
     assert_can_remove_must_exit, finding_signal, finding_text_from_editor, replace_must_exit,
@@ -71,13 +72,6 @@ def _build_wisdom_entry():
     if not title or not lesson:
         return 'Title and lesson are required for a Wisdom entry'
 
-    # LearningNote.category is its own sub-category, distinct from the
-    # top-level entry_category selector on the form.
-    note_category = request.form.get('note_category')
-    if note_category == 'custom':
-        custom_category = request.form.get('custom_note_category', '').strip()
-        note_category = custom_category if custom_category else 'other'
-
     examples = request.form.get('examples', '').split('\n')
     examples = [ex.strip() for ex in examples if ex.strip()]
 
@@ -97,7 +91,8 @@ def _build_wisdom_entry():
         author=current_user,
         title=title,
         lesson=lesson,
-        category=note_category,
+        # Its own sub-category, distinct from the form's entry_category
+        category=request.form.get('note_category') or None,
         knowledge_type=request.form.get('knowledge_type'),
         context=request.form.get('context'),
         how_to_apply=request.form.get('how_to_apply'),
@@ -117,9 +112,9 @@ def _build_wisdom_entry():
 
 
 def _build_mistake_entry():
-    """Build a MistakeLog (plus its companion LearningNote) from the form.
+    """Build a MistakeLog from the form.
 
-    Adds both records to the session and returns (error, mistake): error is a
+    Adds it to the session and returns (error, mistake): error is a
     string if validation fails (mistake is then None), else None.
     """
     title = request.form.get('title')
@@ -142,7 +137,7 @@ def _build_mistake_entry():
         user=current_user,
         title=title,
         description=description,
-        mistake_type=request.form.get('mistake_type'),
+        mistake_type=request.form.get('mistake_type', '').strip() or 'analysis_error',
         severity=severity,
         cost_estimate=request.form.get('cost_estimate', type=float),
         company_id=company_id if company_id else None,
@@ -154,19 +149,6 @@ def _build_mistake_entry():
         occurred_date=parse_date_to_date_object(request.form.get('occurred_date'))
     )
     db.session.add(mistake)
-
-    # Mirror the mistake into the wisdom library so lessons surface there too
-    db.session.add(LearningNote(
-        author=current_user,
-        title=f"Mistake: {title}",
-        lesson=lesson_learned,
-        category='mistake',
-        context=description,
-        how_to_apply='; '.join(prevention_steps) if prevention_steps else None,
-        company_id=company_id if company_id else None,
-        source_type='experience',
-        importance=severity,
-    ))
     return None, mistake
 
 
@@ -178,7 +160,7 @@ def new_entry():
     One form, three destinations selected by entry_category:
       research -> JournalEntry   (freeform, hashtag-driven)
       wisdom   -> LearningNote   (structured lesson)
-      mistake  -> MistakeLog     (+ companion LearningNote)
+      mistake  -> MistakeLog
     """
     if request.method == 'POST':
         entry_category = request.form.get('entry_category', 'research')
@@ -208,12 +190,7 @@ def new_entry():
 
         title = request.form.get('title')
 
-        # Handle custom entry type
-        entry_type = request.form.get('entry_type', 'observation')
-        if entry_type == 'custom':
-            custom_entry_type = request.form.get('custom_entry_type', '').strip()
-            entry_type = custom_entry_type if custom_entry_type else 'other'
-
+        entry_type = request.form.get('entry_type', '').strip() or 'observation'
         content = request.form.get('content')
         if entry_type in FINDING_TYPES:
             title = finding_signal(title)
@@ -333,25 +310,8 @@ def _render_new_entry_form(form_data=None):
     """The new-entry form; form_data re-fills it after a validation error."""
     form_data = form_data or {}
 
-    # Get templates
-    templates = JournalTemplate.query.filter(
-        db.or_(
-            JournalTemplate.user_id == current_user.id,
-            JournalTemplate.is_public == True
-        )
-    ).filter_by(is_active=True).filter(
-        # Thesis updates go through the portfolio thesis form, not the journal
-        JournalTemplate.entry_type != 'thesis_update'
-    ).all()
-    
     # Get companies for dropdown
     companies = current_user.companies.order_by(Company.name).all()
-    
-    # Get template from query param if specified
-    template_id = request.args.get('template_id', type=int)
-    selected_template = None
-    if template_id:
-        selected_template = JournalTemplate.query.get(template_id)
     
     # Get company from query param if specified (for quick entry)
     company_id = request.args.get('company_id', type=int)
@@ -368,9 +328,7 @@ def _render_new_entry_form(form_data=None):
 
     return render_template('new_entry.html',
                           title="New Journal Entry",
-                          templates=templates,
                           companies=companies,
-                          selected_template=selected_template,
                           preset_company_id=company_id,
                           preset_company=preset_company,
                           preset_category=preset_category,
@@ -404,7 +362,7 @@ def edit_entry(entry_id):
    entry = owned_or_404(JournalEntry, entry_id)
 
    if request.method == 'POST':
-       new_type = request.form.get('entry_type', entry.entry_type)
+       new_type = request.form.get('entry_type', '').strip() or entry.entry_type
        company_id = request.form.get('company_id')
        new_company_id = int(company_id) if company_id else None
 
@@ -459,6 +417,11 @@ def _render_unsaved_edit(entry, entry_type, company_id, message):
    return page
 
 
+def _form_lines(name):
+   """A one-per-line form field as a list, without blanks."""
+   return [line.strip() for line in request.form[name].split('\n') if line.strip()]
+
+
 def _apply_entry_form(entry, entry_type, company_id):
    """Copy the edit form onto the entry."""
    entry.title = request.form.get('title')
@@ -468,10 +431,15 @@ def _apply_entry_form(entry, entry_type, company_id):
        entry.title = finding_signal(entry.title)
        # Findings are read as plain text (Findings tab, exports, companion)
        entry.content = finding_text_from_editor(entry.content)
-   entry.key_insight = request.form.get('key_insight')
-   entry.sentiment = request.form.get('sentiment')
-   entry.conviction_level = request.form.get('conviction', type=int)
-   entry.source = request.form.get('source')
+   # Older entries can hold fields the form no longer shows; leave those alone
+   if 'key_insight' in request.form:
+       entry.key_insight = request.form['key_insight']
+   if 'sentiment' in request.form:
+       entry.sentiment = request.form['sentiment'] or None
+   if 'conviction' in request.form:
+       entry.conviction_level = request.form.get('conviction', type=int)
+   if 'source' in request.form:
+       entry.source = request.form['source']
 
    # Update company association
    entry.company_id = company_id
@@ -492,11 +460,10 @@ def _apply_entry_form(entry, entry_type, company_id):
    entry.tags = list(set(tag.lstrip('#') for tag in all_tags))
 
    # Update action items and questions
-   action_items = request.form.get('action_items', '').split('\n')
-   entry.action_items = [item.strip() for item in action_items if item.strip()]
-
-   questions = request.form.get('questions_raised', '').split('\n')
-   entry.questions_raised = [q.strip() for q in questions if q.strip()]
+   if 'action_items' in request.form:
+       entry.action_items = _form_lines('action_items')
+   if 'questions_raised' in request.form:
+       entry.questions_raised = _form_lines('questions_raised')
 
    entry.updated_at = now_utc()
 
@@ -661,37 +628,26 @@ def edit_learning_note(note_id):
    if request.method == 'POST':
        note.title = request.form.get('title')
        note.lesson = request.form.get('lesson')
-       note.category = request.form.get('category')
-       note.knowledge_type = request.form.get('knowledge_type')
-       note.context = request.form.get('context')
-       note.how_to_apply = request.form.get('how_to_apply')
-       note.importance = request.form.get('importance', type=int)
-       note.source_type = request.form.get('source_type')
-       note.source_detail = request.form.get('source_detail')
-       note.source_url = request.form.get('source_url')
-       note.source_author = request.form.get('source_author')
+       # Older notes can hold fields the form no longer shows; leave those alone
+       for field in ('category', 'knowledge_type', 'context', 'how_to_apply',
+                     'source_type', 'source_detail', 'source_url', 'source_author'):
+           if field in request.form:
+               setattr(note, field, request.form[field] or None)
+       if 'importance' in request.form:
+           note.importance = request.form.get('importance', type=int)
+       if request.form.get('source_date'):
+           note.source_date = parse_date_to_date_object(request.form['source_date'])
+       if 'examples' in request.form:
+           note.examples = _form_lines('examples')
+       if 'company_id' in request.form:
+           company = Company.query.filter_by(
+               id=request.form.get('company_id', type=int), user_id=current_user.id).first()
+           note.company_id = company.id if company else None
 
-       # Parse source date
-       source_date_str = request.form.get('source_date')
-       if source_date_str:
-           note.source_date = parse_date_to_date_object(source_date_str)
-
-       # Parse topic tags
-       topic_tags_str = request.form.get('topic_tags', '')
-       if topic_tags_str:
-           note.topic_tags = [tag.strip() for tag in topic_tags_str.split(',') if tag.strip()]
-       else:
-           note.topic_tags = None
-
-       # Parse investor tags - automatically use source_author if provided
-       if note.source_author:
-           note.investor_tags = [note.source_author]
-       else:
-           note.investor_tags = None
-
-       # Parse examples
-       examples = request.form.get('examples', '').split('\n')
-       note.examples = [ex.strip() for ex in examples if ex.strip()]
+       topic_tags = request.form.get('topic_tags', '')
+       note.topic_tags = [tag.strip() for tag in topic_tags.split(',') if tag.strip()] or None
+       # The source author doubles as the investor tag
+       note.investor_tags = [note.source_author] if note.source_author else None
 
        try:
            db.session.commit()
@@ -1186,6 +1142,43 @@ def get_contradictions(entry_id):
         'success': True,
         'contradictions': contradictions
     })
+
+
+@journal_enhanced_bp.route('/api/labels/<kind>', methods=['GET'])
+@login_required
+@json_errors('Failed to load the list')
+def get_labels(kind):
+    """The user's options for a label picker (kind: a key of KINDS)"""
+    if kind not in KINDS:
+        return json_not_found('List')
+    return json_success(labels=list_labels(current_user.id, kind), reserved=KINDS[kind].reserved)
+
+
+@journal_enhanced_bp.route('/api/labels/<kind>', methods=['POST'])
+@login_required
+@json_errors('Could not add it')
+def create_label(kind):
+    """Add an option to one of the user's lists"""
+    if kind not in KINDS:
+        return json_not_found('List')
+    data = request.get_json(silent=True)
+    try:
+        label = add_label(current_user.id, kind, data.get('name') if isinstance(data, dict) else None)
+    except LabelError as e:
+        return json_error(str(e))
+    return json_success(label=label)
+
+
+@journal_enhanced_bp.route('/api/labels/<int:label_id>', methods=['DELETE'])
+@login_required
+@json_errors('Could not remove it')
+def remove_label(label_id):
+    """Remove an unused option from one of the user's lists"""
+    try:
+        delete_label(owned_or_404(EntryLabel, label_id))
+    except LabelError as e:
+        return json_error(str(e), status_code=409)
+    return json_success()
 
 
 @journal_enhanced_bp.route('/api/hashtags', methods=['GET'])

@@ -85,6 +85,7 @@ from .journal import (
     InvestmentPostMortem,
     PatternRecognition,
 )
+from .entry_label import EntryLabel
 from .expected_cagr_review import ExpectedCagrReview
 from .portfolio import (
     ExchangeRate,
@@ -209,6 +210,7 @@ __all__ = [
     'JournalAttachment',
     'ThesisEvolution',
     'LearningNote',
+    'EntryLabel',
     'JournalTemplate',
     'InvestmentPostMortem',
     'PatternRecognition',

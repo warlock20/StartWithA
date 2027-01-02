@@ -267,7 +267,7 @@ def quick_add_note():
     data = request.get_json(silent=True) or {}
     company_id = data.get('company_id')
     content = data.get('content', '').strip()
-    entry_type = data.get('entry_type', 'observation')
+    entry_type = (data.get('entry_type') or '').strip() or 'observation'
     sentiment = data.get('sentiment')
 
     if not content:

@@ -58,7 +58,7 @@ def _collect_user_data(user):
         Sector, SectorAnalysis,
         DecisionJournal, JournalEntry, ThesisEvolution, LearningNote,
         JournalTemplate, InvestmentPostMortem,
-        PatternRecognition,
+        PatternRecognition, EntryLabel,
         Transaction, PortfolioPosition,
         ResearchOutcome, AIInsight,
         PromptUsageLog,
@@ -111,6 +111,7 @@ def _collect_user_data(user):
         ('journal_entries', JournalEntry, JournalEntry.user_id == user.id),
         ('thesis_evolutions', ThesisEvolution, ThesisEvolution.user_id == user.id),
         ('learning_notes', LearningNote, LearningNote.user_id == user.id),
+        ('entry_labels', EntryLabel, EntryLabel.user_id == user.id),
         ('journal_templates', JournalTemplate, JournalTemplate.user_id == user.id),
         ('postmortems', InvestmentPostMortem, InvestmentPostMortem.user_id == user.id),
         ('patterns', PatternRecognition, PatternRecognition.user_id == user.id),
@@ -251,7 +252,7 @@ def delete_account():
             Sector, SectorAnalysis,
             DecisionJournal, JournalEntry, JournalAttachment, ThesisEvolution,
             LearningNote, JournalTemplate, InvestmentPostMortem,
-            PatternRecognition,
+            PatternRecognition, EntryLabel,
             Transaction, PortfolioPosition,
             BackgroundTask,
             ResearchOutcome, AIInsight, EmbeddingStore,
@@ -281,6 +282,7 @@ def delete_account():
             LearningNote.query.filter_by(user_id=user_id).delete()
             ThesisEvolution.query.filter_by(user_id=user_id).delete()
             JournalTemplate.query.filter_by(user_id=user_id).delete()
+            EntryLabel.query.filter_by(user_id=user_id).delete()
 
             # Journal entries (with attachments)
             journal_entries = JournalEntry.query.filter_by(user_id=user_id).all()

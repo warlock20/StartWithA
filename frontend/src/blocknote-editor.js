@@ -115,6 +115,9 @@ window.initBlockNoteEditor = function (elementId, config = {}) {
         onSelectionChange={handleSelectionChange}
         placeholder={config.placeholder}
         editorId={elementId}
+        // Without a save target (a form that posts the content) nothing is saved
+        showSaveStatus={config.showSaveStatus ?? Boolean(config.onChange || config.saveResearchNotesUrl)}
+        savedLabel={config.savedLabel}
       />
     );
   });

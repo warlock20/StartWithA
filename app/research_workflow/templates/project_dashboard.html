@@ -413,30 +413,9 @@
             </div>
             <div class="modal-body">
                 <div id="quickJournalEditorHost" class="mb-3"></div>
-                <div class="row">
-                    <div class="col-md-6 mb-3">
-                        <label for="quickJournalType" class="form-label">Entry Type</label>
-                        <select class="form-select" id="quickJournalType">
-                            <option value="observation" selected>Observation</option>
-                            <option value="question">Question</option>
-                            <option value="insight">Insight</option>
-                            <option value="lesson_learned">Lesson Learned</option>
-                            <option value="market_thought">Market Thought</option>
-                            <option value="meeting_notes">Meeting Notes</option>
-                            <option value="earnings_reaction">Earnings Reaction</option>
-                            <option value="news_analysis">News Analysis</option>
-                        </select>
-                    </div>
-                    <div class="col-md-6 mb-3">
-                        <label for="quickJournalSentiment" class="form-label">Sentiment</label>
-                        <select class="form-select" id="quickJournalSentiment">
-                            <option value="" selected>None</option>
-                            <option value="bullish">Bullish</option>
-                            <option value="bearish">Bearish</option>
-                            <option value="neutral">Neutral</option>
-                            <option value="uncertain">Uncertain</option>
-                        </select>
-                    </div>
+                <div class="mb-3">
+                    <label for="quickJournalType_button" class="form-label">Entry Type</label>
+                    <div id="quickJournalTypeHost"></div>
                 </div>
                 <div class="alert alert-danger d-none" id="quickJournalError"></div>
             </div>
@@ -547,6 +526,7 @@
     sync();
 })();
 </script>
+<script defer src="{{ url_for('static', filename='js/dist/label-picker.bundle.js') }}"></script>
 <script>
 // Quick Note / Quick Journal — save without leaving the page.
 {% if project.company %}
@@ -568,7 +548,8 @@ function mountQuickEditor(hostId, editorId, placeholder, onChange) {
             window.initBlockNoteEditor(editorId, {
                 initialContent: '',
                 placeholder: placeholder,
-                onChange: onChange
+                onChange: onChange,
+                showSaveStatus: false // saved by the modal's button
             });
         }
     }, 100);
@@ -591,11 +572,20 @@ function showQuickNoteModal() {
 }
 
 function showQuickJournalModal() {
-    document.getElementById('quickJournalType').value = 'observation';
-    document.getElementById('quickJournalSentiment').value = '';
     document.getElementById('quickJournalError').classList.add('d-none');
     new bootstrap.Modal(document.getElementById('quickJournalModal')).show();
 }
+
+// Each entry starts as an observation, so the picker is mounted afresh too
+let quickTypeRoot = null;
+document.getElementById('quickJournalModal').addEventListener('show.bs.modal', function () {
+    if (quickTypeRoot) quickTypeRoot.unmount();
+    document.getElementById('quickJournalTypeHost').innerHTML = '<div id="quick-journal-type-mount"></div>';
+    quickTypeRoot = window.initLabelPicker('quick-journal-type-mount', {
+        kind: 'entry_type', name: 'entry_type', inputId: 'quickJournalType',
+        initialValue: 'observation', initialLabel: 'Observation'
+    });
+});
 
 document.getElementById('quickNoteModal').addEventListener('shown.bs.modal', function () {
     quickNoteContent = '';
@@ -657,8 +647,7 @@ document.getElementById('quickJournalSave').addEventListener('click', function (
     saveQuick('quickJournalModal', "{{ url_for('portfolio.quick_add_note') }}", {
         company_id: QUICK_COMPANY_ID,
         content: quickJournalContent,
-        entry_type: document.getElementById('quickJournalType').value,
-        sentiment: document.getElementById('quickJournalSentiment').value
+        entry_type: document.getElementById('quickJournalType').value
     }, 'quickJournalError', this);
 });
 {% endif %}

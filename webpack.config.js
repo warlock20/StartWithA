@@ -7,6 +7,7 @@ module.exports = {
     'session-summary': './frontend/src/session-summary.js',
     'duplicate-detector': './frontend/src/duplicate-detector.js',
     'hashtag-autocomplete': './frontend/src/hashtag-autocomplete.js',
+    'label-picker': './frontend/src/label-picker.js',
     'company-search': './frontend/src/company-search.js',
     'company-tagging': './frontend/src/company-tagging.js',
     'intelligence-panel': './frontend/src/intelligence-panel.js',

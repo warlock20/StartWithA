@@ -41,6 +41,7 @@ from app.services.decision_journals import exit_plan_view
 # 3-way portfolio/watchlist/new bucket used to gate export components), which
 # would otherwise shadow this import inside every function that has it.
 from app.services.company_state import company_state as ladder_company_state
+from app.services.entry_labels import label_text
 from app.services.findings import FINDING_LABELS, FINDING_TYPES, finding_entries
 
 logger = logging.getLogger(__name__)
@@ -651,7 +652,7 @@ def build_journal_entries_md(entries, company_name):
 
         meta_parts = []
         if entry.entry_type:
-            meta_parts.append(f"**Type:** {entry.entry_type.replace('_', ' ').title()}")
+            meta_parts.append(f"**Type:** {label_text(entry.entry_type, 'entry_type')}")
         if entry.sentiment:
             meta_parts.append(f"**Sentiment:** {entry.sentiment.replace('_', ' ').title()}")
         if entry.conviction_level:

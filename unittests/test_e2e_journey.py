@@ -325,7 +325,7 @@ def _run_journey(client, user_id):
     assert entry.company_id == company_id
     _open(client, f'/journal/entry/{entry.id}')
 
-    # --- 10. Log a mistake, which becomes a lesson ------------------------
+    # --- 10. Log a mistake ------------------------------------------------
     resp = client.post('/journal/entry/new', data={
         'entry_category': 'mistake', 'title': 'Sized before reading the 10-K',
         'description': 'Bought before finishing the risk section.',
@@ -334,7 +334,7 @@ def _run_journey(client, user_id):
         'company_id': company_id})
     _lands_on(resp, '/journal/knowledge-hub')  # redirect carries ?type=mistake&suggest_for=<id> (kill criterion banner)
     assert MistakeLog.query.filter_by(user_id=user_id).count() == 1
-    assert LearningNote.query.filter_by(user_id=user_id).count() >= 1
+    assert LearningNote.query.filter_by(user_id=user_id).count() == 0, 'not copied into wisdom'
 
     # --- 11. Everything shows up where the user looks ---------------------
     assert 'ASML' in _open(client, f'/companies/{company_id}')
