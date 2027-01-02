@@ -25,6 +25,7 @@ from types import SimpleNamespace
 import httpx
 import openai
 import pytest
+from celery.exceptions import SoftTimeLimitExceeded
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
@@ -37,6 +38,7 @@ from app.services.ai.providers.gemini import GeminiProvider
 from app.services.ai.tool_calling import (
     ToolSpec, ToolCall, ToolResult, TurnResult, ToolLoopResult, run_tool_loop,
 )
+from app.services.argos.tools import ToolExecutor
 
 
 # --------------------------------------------------------------------------
@@ -175,6 +177,65 @@ def test_claude_refuses_google_search(monkeypatch):
     with pytest.raises(NotImplementedError, match='Google Search'):
         provider.generate_turn([{'role': 'user', 'content': 'q'}], [], google_search=True)
     assert provider._client.calls == []
+
+
+def _claude_provider_over_http(monkeypatch, handle):
+    """A ClaudeProvider on the real anthropic SDK, with HTTP answered by `handle`."""
+    http_client = claude_module._http_client
+    monkeypatch.setattr(claude_module, '_http_client',
+                        lambda: http_client(transport=httpx.MockTransport(handle)))
+    monkeypatch.setattr(claude_module.get_ai_config(), 'claude_api_key', 'test')
+    monkeypatch.setattr(claude_module, '_anthropic_available', True)
+    return ClaudeProvider()
+
+
+@pytest.mark.usefixtures('app_context')
+@pytest.mark.parametrize('ask', [
+    lambda p: p.generate_turn([{'role': 'user', 'content': 'q'}], []),
+    lambda p: p.generate_text('q'),
+    lambda p: p.create_message({'model': 'm', 'max_tokens': 9,
+                                'messages': [{'role': 'user', 'content': 'q'}]}),
+], ids=['generate_turn', 'generate_text', 'create_message'])
+def test_time_limit_stops_a_claude_request(monkeypatch, ask):
+    """The SDK takes the exception for a lost connection and would send the request again."""
+    requests = []
+
+    def handle(request):
+        requests.append(request)
+        raise SoftTimeLimitExceeded()
+
+    provider = _claude_provider_over_http(monkeypatch, handle)
+    with pytest.raises(SoftTimeLimitExceeded):
+        ask(provider)
+    assert len(requests) == 1
+
+
+@pytest.mark.usefixtures('app_context')
+def test_claude_still_retries_a_lost_connection(monkeypatch):
+    requests = []
+
+    def handle(request):
+        requests.append(request)
+        if len(requests) == 1:
+            raise httpx.ConnectError('lost')
+        return httpx.Response(200, json={
+            'id': 'm', 'type': 'message', 'role': 'assistant', 'model': 'm',
+            'content': [{'type': 'text', 'text': 'ok'}], 'stop_reason': 'end_turn',
+            'stop_sequence': None, 'usage': {'input_tokens': 1, 'output_tokens': 1}})
+
+    provider = _claude_provider_over_http(monkeypatch, handle)
+    assert provider.generate_turn([{'role': 'user', 'content': 'q'}], []).text == 'ok'
+    assert len(requests) == 2
+
+
+def test_time_limit_during_a_tool_ends_the_answer(monkeypatch):
+    """It must not reach the model as one more failed tool, or the loop keeps going."""
+    def out_of_time(self, args):
+        raise SoftTimeLimitExceeded()
+
+    monkeypatch.setattr(ToolExecutor, '_get_agenda', out_of_time)
+    with pytest.raises(SoftTimeLimitExceeded):
+        ToolExecutor(1)(ToolCall(id='1', name='get_agenda', arguments={}))
 
 
 def _deepseek_provider(replies):
