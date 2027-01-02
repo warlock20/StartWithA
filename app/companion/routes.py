@@ -44,6 +44,7 @@ from app.utils.time_utils import now_utc
 from app.utils.response_utils import json_success, json_error, json_validation_error
 from app.utils.db_utils import safe_add_and_commit
 from app.utils.decorators import json_errors
+from config import Config
 
 logger = logging.getLogger(__name__)
 
@@ -117,6 +118,7 @@ def ask():
 @login_required
 def ask_status(task_id):
     """Poll a companion task. Returns {status, result?/error?}. Ownership-checked."""
+    BackgroundTaskService.fail_if_stalled(task_id, current_user.id, Config.COMPANION_HARD_TIME_LIMIT)
     status = BackgroundTaskService.get_task_status(task_id, current_user.id)
     if not status:
         return json_error('Task not found', status_code=404)

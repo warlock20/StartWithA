@@ -1,0 +1,30 @@
+# Railway Build Configuration — AI check worker service
+# https://docs.railway.com/reference/config-as-code
+#
+# Runs only the AI check stages. Analyze may take 15 minutes, and the main
+# worker (railway.worker.toml) runs one task at a time, so on that worker a slow
+# check would hold up companion answers and every other background job.
+#
+# Railway setup, in this order:
+#   1. Create a service from this repo, point it here via Settings -> Config as
+#      code -> railway.ai-check-worker.toml, and give it the same env vars as the
+#      worker (DATABASE_URL, REDIS_URL, AI keys, ...).
+#   2. Checks on uploaded documents read them from UPLOAD_FOLDER, so this service
+#      needs the same access to those files as the worker. Confirm one works here
+#      before relying on it; web-only checks don't need it.
+#   3. Once it is running, set AI_CHECK_OWN_WORKER=true on the web service, the
+#      worker and this service.
+# Without step 3 AI checks stay on the main worker. Setting it without this
+# service running leaves AI checks queued until the reaper fails them.
+
+[build]
+builder = "dockerfile"
+
+[deploy]
+# The queue name must match AI_CHECK_QUEUE in celery_app.py. See
+# railway.worker.toml for why concurrency and max-tasks-per-child are pinned.
+startCommand = "./docker-entrypoint.sh celery -A celery_app worker --queues=ai_check --loglevel=info --concurrency=1 --max-tasks-per-child=20"
+
+# No healthcheckPath — this service serves no HTTP.
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 10

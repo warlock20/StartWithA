@@ -21,6 +21,21 @@ from celery.schedules import crontab
 # Get Redis URL from environment, fallback to localhost for development
 REDIS_URL = os.environ.get('REDIS_URL', 'redis://localhost:6379/0')
 
+# The AI check stages can each run for many minutes. With AI_CHECK_OWN_WORKER=true they go to
+# their own queue, served by railway.ai-check-worker.toml. Off by default, so that a single
+# worker (local, Docker Compose) still runs everything.
+AI_CHECK_QUEUE = 'ai_check'
+AI_CHECK_STAGE_TASKS = ('ai_check_gather_task', 'ai_check_extract_task', 'ai_check_analyze_task',
+                        'ai_check_quick_task')
+
+
+def ai_check_routes(own_worker):
+    """Celery task_routes for the AI check stages; empty keeps them on the default queue."""
+    if not own_worker:
+        return {}
+    return {f'app.celery_tasks.tasks_ai_check.{name}': {'queue': AI_CHECK_QUEUE} for name in AI_CHECK_STAGE_TASKS}
+
+
 # Create the Celery instance
 celery = Celery('app.celery_tasks',
                 broker=REDIS_URL,
@@ -53,6 +68,7 @@ celery.conf.update(
     enable_utc=True,
     result_backend=REDIS_URL,
     broker_url=REDIS_URL,
+    task_routes=ai_check_routes(os.environ.get('AI_CHECK_OWN_WORKER', 'false').lower() in ('true', '1', 'yes')),
     beat_schedule={
         'gdpr-anonymize-ai-interactions': {
             'task': 'app.celery_tasks.tasks_data_retention.anonymize_ai_interactions',

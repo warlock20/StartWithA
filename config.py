@@ -130,6 +130,14 @@ class Config:
         os.environ.get('AI_ASSIST_HARD_TIME_LIMIT', AI_ASSIST_SOFT_TIME_LIMIT + 60)
     )
 
+    # 9c-2. COMPANION TIMEOUTS
+    # How long one companion answer may run. A question is several model calls in a row, and
+    # Gemini 4 Carbon can think for minutes. The browser waits COMPANION_WAIT_SECONDS: slightly
+    # longer than the hard limit, so it shows the server's answer or error, not its own timeout.
+    COMPANION_SOFT_TIME_LIMIT = int(os.environ.get('COMPANION_SOFT_TIME_LIMIT', 600))
+    COMPANION_HARD_TIME_LIMIT = COMPANION_SOFT_TIME_LIMIT + 60
+    COMPANION_WAIT_SECONDS = COMPANION_HARD_TIME_LIMIT + 30
+
     # 9d. AI CHECK RUN CAP
     # AI check runs are large (hundreds of thousands of tokens), so they are not
     # charged to the per-user AI token budget; instead each user may start at

@@ -27,11 +27,14 @@ import logging
 from app.celery_tasks.base import background_task
 from app.models import User
 from app.services.argos.agent import CompanionAgent
+from config import Config
 
 logger = logging.getLogger(__name__)
 
 
-@background_task()
+@background_task(
+    soft_time_limit=Config.COMPANION_SOFT_TIME_LIMIT, time_limit=Config.COMPANION_HARD_TIME_LIMIT,
+    timeout_message='The companion took too long to answer. Try a narrower question or a faster model.')
 def companion_ask_task(self, task, user_id, question, history, focus):
     """Run CompanionAgent.ask in the background, tracking status on BackgroundTask."""
     result = CompanionAgent(user_id).ask(question, history, focus)
