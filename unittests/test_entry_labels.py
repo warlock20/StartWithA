@@ -200,6 +200,38 @@ def test_a_blank_type_is_never_saved(_app, app_context):
     assert (entry.content, entry.entry_type) == ('changed', 'Sector lesson')
 
 
+@pytest.mark.parametrize('sent, stored', [({}, None), ({'severity': ''}, None), ({'severity': 'x'}, None),
+                                          ({'severity': '0'}, None), ({'severity': '8'}, 8), ({'severity': '99'}, 10)])
+def test_severity_is_only_stored_when_rated(_app, app_context, sent, stored):
+    user = _make_user()
+    _client_for(_app, user).post('/journal/entry/new', data={
+        'entry_category': 'mistake', 'title': 't', 'description': 'd', 'lesson_learned': 'l',
+        'contributing_factors': 'rushed', **sent})
+    mistake = MistakeLog.query.filter_by(user_id=user.id).one()
+    db.session.refresh(mistake)
+    assert (mistake.severity, mistake.contributing_factors) == (stored, ['rushed'])
+
+
+def test_an_unrated_mistake_shows_no_severity(_app, app_context):
+    user = _make_user()
+    company = _make_company(user.id)
+    for title, severity in (('Unrated', None), ('Mild', 2), ('Grave', 8)):
+        db.session.add(MistakeLog(user_id=user.id, company_id=company.id, title=title, description='d',
+                                  mistake_type='timing', lesson_learned='l', severity=severity,
+                                  process_changes='Written before the field was removed'))
+    db.session.commit()
+    client = _client_for(_app, user)
+
+    page = client.get('/journal/knowledge-hub?type=mistake&sort=severity').get_data(as_text=True)
+    assert 'None/10' not in page and 'Severity 8/10' in page
+    assert page.index('>Grave<') < page.index('>Mild<') < page.index('>Unrated<')
+    assert 'Written before the field was removed' in page
+
+    page = client.get(f'/journal/knowledge-hub?type=all&company_id={company.id}').get_data(as_text=True)
+    assert 'data-severity="None"' not in page and 'data-severity="8"' in page
+    assert 'avg severity 5.0' in page  # the unrated one doesn't count
+
+
 def test_label_api(_app, app_context):
     user = _make_user()
     client = _client_for(_app, user)

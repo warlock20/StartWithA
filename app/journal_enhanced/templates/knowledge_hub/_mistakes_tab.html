@@ -164,7 +164,9 @@
                             <div class="mistake-title-row">
                                 <span class="mistake-title-text">{{ mistake.title }}</span>
                                 <div class="mistake-badges">
+                                    {% if mistake.severity %}
                                     <span class="mistake-severity-badge">Severity {{ mistake.severity }}/10</span>
+                                    {% endif %}
                                     {% if mistake.cost_estimate %}
                                     <span class="mistake-cost-badge">{{ money(mistake.cost_estimate) }}</span>
                                     {% endif %}

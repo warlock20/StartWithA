@@ -262,7 +262,8 @@ class MistakeLog(db.Model):
     # Types: 'analysis_error', 'emotional_decision', 'process_failure',
     # 'information_gap', 'timing', 'position_sizing', 'thesis_drift'
 
-    severity = db.Column(db.Integer, default=5)  # 1-10 scale
+    # No default: SQLAlchemy would store it for an explicit None as well
+    severity = db.Column(db.Integer)  # 1-10 scale, None when not rated
     cost_estimate = db.Column(db.Float)  # Estimated $ cost or % loss
 
     # Context

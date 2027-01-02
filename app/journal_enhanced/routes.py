@@ -105,6 +105,11 @@ def _build_wisdom_entry():
     return None
 
 
+def _severity(value):
+    """A 1-10 rating, or None when the mistake isn't rated."""
+    return min(value, 10) if value and value > 0 else None
+
+
 def _build_mistake_entry():
     """Build a MistakeLog from the form.
 
@@ -124,7 +129,6 @@ def _build_mistake_entry():
     prevention_steps = request.form.get('prevention_steps', '').split('\n')
     prevention_steps = [s.strip() for s in prevention_steps if s.strip()]
 
-    severity = request.form.get('severity', type=int) or 5
     company_id = request.form.get('company_id', type=int)
 
     mistake = MistakeLog(
@@ -132,14 +136,13 @@ def _build_mistake_entry():
         title=title,
         description=description,
         mistake_type=request.form.get('mistake_type', '').strip() or 'analysis_error',
-        severity=severity,
+        severity=_severity(request.form.get('severity', type=int)),
         cost_estimate=request.form.get('cost_estimate', type=float),
         company_id=company_id if company_id else None,
         root_cause=request.form.get('root_cause'),
         contributing_factors=contributing_factors,
         lesson_learned=lesson_learned,
         prevention_steps=prevention_steps,
-        process_changes=request.form.get('process_changes'),
         occurred_date=parse_date_to_date_object(request.form.get('occurred_date'))
     )
     db.session.add(mistake)

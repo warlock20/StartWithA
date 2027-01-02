@@ -14,7 +14,7 @@
      data-company="{{ result.company or '' }}"
      data-preview="{{ result.preview|striptags|truncate(500)|e }}"
      data-author="{{ result.get('author', '')|e }}"
-     data-severity="{{ result.get('severity', '')|e }}"
+     data-severity="{{ result.get('severity') or '' }}"
      data-tags="{{ result.tags|join(',') }}"
      onclick="showDetail('{{ result.type }}', {{ result.item.id }})">
 

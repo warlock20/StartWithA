@@ -166,22 +166,17 @@
                                     placeholder="Describe the mistake and its circumstances"></textarea>
                             </div>
 
-                            <div class="row mb-3">
-                                <div class="col-md-3">
+                            <div class="row gy-3 mb-3">
+                                <div class="col-md-4">
                                     <label for="mistake_type_button" class="form-label">Mistake Type</label>
                                     <div id="mistake-type-mount"></div>
                                 </div>
-                                <div class="col-md-3">
-                                    <label for="severity" class="form-label">Severity (1-10)</label>
-                                    <input type="number" class="form-control" id="severity" name="severity"
-                                           min="1" max="10" value="5">
-                                </div>
-                                <div class="col-md-3">
+                                <div class="col-md-4">
                                     <label for="cost_estimate" class="form-label">Estimated Cost</label>
                                     <input type="number" step="0.01" class="form-control" id="cost_estimate"
                                            name="cost_estimate" placeholder="$ or %">
                                 </div>
-                                <div class="col-md-3">
+                                <div class="col-md-4">
                                     <label for="occurred_date" class="form-label">Occurred On</label>
                                     <input type="date" class="form-control" id="occurred_date" name="occurred_date">
                                 </div>
@@ -191,12 +186,6 @@
                                 <label for="root_cause" class="form-label">Root Cause</label>
                                 <textarea class="form-control" id="root_cause" name="root_cause" rows="2"
                                     placeholder="Why did this actually happen?"></textarea>
-                            </div>
-
-                            <div class="mb-3">
-                                <label for="contributing_factors" class="form-label">Contributing Factors</label>
-                                <textarea class="form-control" id="contributing_factors" name="contributing_factors"
-                                    rows="3" placeholder="One per line"></textarea>
                             </div>
 
                             <div class="mb-3">
@@ -213,11 +202,21 @@
                                     placeholder="One per line"></textarea>
                             </div>
 
-                            <div class="mb-3">
-                                <label for="process_changes" class="form-label">Process Changes</label>
-                                <textarea class="form-control" id="process_changes" name="process_changes" rows="2"
-                                    placeholder="What changes to your investment process?"></textarea>
-                            </div>
+                            <details class="settings-disclosure" id="mistakeMoreDetails">
+                                <summary>More details <span class="settings-disclosure-count">Optional</span></summary>
+                                <div class="row my-3">
+                                    <div class="col-md-4">
+                                        <label for="severity" class="form-label">Severity (1-10)</label>
+                                        <input type="number" class="form-control" id="severity" name="severity"
+                                               min="1" max="10" placeholder="Not rated">
+                                    </div>
+                                </div>
+                                <div class="mb-3">
+                                    <label for="contributing_factors" class="form-label">Contributing Factors</label>
+                                    <textarea class="form-control" id="contributing_factors" name="contributing_factors"
+                                        rows="3" placeholder="One per line"></textarea>
+                                </div>
+                            </details>
                         </div>
                 </form>
             </div>
@@ -411,6 +410,11 @@
         document.getElementById('selectedCompanyInfo').style.display = 'none';
         document.getElementById('clearCompanyBtn').style.display = 'none';
     }
+
+    // The browser can't show what is wrong with a field in a closed section
+    document.getElementById('severity').addEventListener('invalid', () => {
+        document.getElementById('mistakeMoreDetails').open = true;
+    });
 
     // Clear the draft once the research note is sent
     document.querySelector('form').addEventListener('submit', function () {
