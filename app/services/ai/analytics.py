@@ -31,18 +31,17 @@ from app.utils.audit_logger import log_ai_call
 logger = logging.getLogger(__name__)
 
 
-# Token pricing (as of Oct 2026, in dollars per 1M tokens)
+# Token pricing (as of Jan 2027, in dollars per 1M tokens)
 # Update these as providers change pricing
 TOKEN_PRICING = {
     # Claude
     'claude-sonnet-5': {'input': 2.00, 'output': 10.00},
     'claude-opus-5': {'input': 5.00, 'output': 25.00},
     # Gemini
-    'gemini-2.5-flash': {'input': 0.30, 'output': 2.50},
-    'gemini-2.5-pro': {'input': 1.25, 'output': 10.00},
+    'gemini-2.5-pro': {'input': 1.50, 'output': 7.50},      # served and billed as 3.8 Flash since 2026-12-01
     'gemini-4-carbon': {'input': 4.00, 'output': 20.00},
-    'gemini-3.8-flash': {'input': 0.75, 'output': 3.75},
-    'gemini-3.6-flash': {'input': 0.75, 'output': 3.75},
+    'gemini-3.8-flash': {'input': 1.50, 'output': 7.50},
+    'gemini-3.6-flash': {'input': 1.50, 'output': 7.50},
     'gemini-3.5-flash-lite': {'input': 0.30, 'output': 2.50},
     'gemini-3-flash-preview': {'input': 0.50, 'output': 3.00},
     'gemini-3.1-pro-preview': {'input': 2.00, 'output': 12.00},

@@ -38,7 +38,7 @@ LEGACY_MODELS = {'gather': 'claude-sonnet-5', 'extract': 'claude-sonnet-5', 'ana
 _SEARCHERS = ('claude-sonnet-5', 'claude-opus-5', 'gemini-3-flash-preview', 'gemini-3.1-pro-preview',
               'gemini-4-carbon', 'gemini-3.8-flash')
 # gemini-3.5-flash-lite: search plus functions unconfirmed, so it reads but doesn't gather.
-_READERS = _SEARCHERS + ('gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.5-pro', 'deepseek-flash', 'deepseek-v4-pro')
+_READERS = _SEARCHERS + ('gemini-3.5-flash-lite', 'gemini-2.5-pro', 'deepseek-flash', 'deepseek-v4-pro')
 # Quick may search and read documents in the same call, so it needs what Gather needs.
 STAGE_MODELS = {'gather': _SEARCHERS, 'extract': _READERS, 'analyze': _READERS, 'quick': _SEARCHERS}
 STAGE_RULES = {
@@ -53,7 +53,7 @@ MODEL_LABELS = {
     'gemini-3-flash-preview': 'Gemini 3 Flash (Legacy)', 'gemini-3.1-pro-preview': 'Gemini 3.1 Pro',
     'gemini-4-carbon': 'Gemini 4 Carbon', 'gemini-3.8-flash': 'Gemini 3.8 Flash',
     'gemini-3.5-flash-lite': 'Gemini 3.5 Flash Lite',
-    'gemini-2.5-flash': 'Gemini 2.5 Flash', 'gemini-2.5-pro': 'Gemini 2.5 Pro',
+    'gemini-2.5-pro': 'Gemini 2.5 Pro',
     'deepseek-flash': 'DeepSeek V4 Flash', 'deepseek-v4-pro': 'DeepSeek V4 Pro',
 }
 # Web searches per run (ResearchSettings.ai_check_search_budget), frozen on run.models at start.
@@ -62,7 +62,8 @@ MIN_SEARCH_BUDGET, MAX_SEARCH_BUDGET = 1, 10
 PROVIDER_NAMES = {'claude': 'Claude', 'gemini': 'Gemini', 'deepseek': 'DeepSeek'}
 # Old or alternative spellings users may have saved.
 _ALIASES = {'deepseek-chat': 'deepseek-flash', 'deepseek-reasoner': 'deepseek-flash',
-            'deepseek-v4-flash': 'deepseek-flash', 'gemini-4-argon': 'gemini-4-carbon'}
+            'deepseek-v4-flash': 'deepseek-flash', 'gemini-4-argon': 'gemini-4-carbon',
+            'gemini-2.5-flash': 'gemini-3.5-flash-lite'}
 
 
 def canonical(name):

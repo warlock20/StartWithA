@@ -43,9 +43,8 @@ FALLBACK_PRICES = {
     'gemini-3-flash-preview': {'in': 0.50, 'out': 3.00, 'cached_in': 0.05},
     'gemini-3.1-pro-preview': {'in': 2.00, 'out': 12.00, 'cached_in': 0.20,
                                'long_in': 4.00, 'long_out': 18.00, 'long_cached_in': 0.40},
-    'gemini-2.5-flash': {'in': 0.30, 'out': 2.50, 'cached_in': 0.03},
-    'gemini-2.5-pro': {'in': 1.25, 'out': 10.00, 'cached_in': 0.125,
-                       'long_in': 2.50, 'long_out': 15.00, 'long_cached_in': 0.25},
+    # Served and billed as Gemini 3.8 Flash since 2026-12-01 (no long-context rate).
+    'gemini-2.5-pro': {'in': 1.50, 'out': 7.50, 'cached_in': 0.15},
     'deepseek-flash': {'in': 0.30, 'out': 1.20, 'cached_in': 0.006},
     'deepseek-v4-pro': {'in': 1.32, 'out': 3.96, 'cached_in': 0.044},
 }

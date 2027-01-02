@@ -413,7 +413,6 @@ _MODEL_DISPLAY_NAMES = {
     'gemini-3.5-flash-lite': 'Gemini 3.5 Flash Lite',
     'gemini-3-flash-preview': 'Gemini 3 Flash (Legacy)',
     'gemini-3.1-pro-preview': 'Gemini 3.1 Pro',
-    'gemini-2.5-flash': 'Gemini 2.5 Flash',
     'gemini-2.5-pro': 'Gemini 2.5 Pro',
     'gemini-2.5-flash-lite': 'Gemini 2.5 Flash Lite',
     'gemini-flash-latest': 'Gemini Flash (Latest)',

@@ -82,7 +82,6 @@ class AIModel(Enum):
     GEMINI_3_PRO = ("gemini-3.1-pro-preview", AIProvider.GEMINI)        # Latest Pro for agentic workflows
 
     # Gemini 2.5 models (Stable)
-    GEMINI_FLASH_25 = ("gemini-2.5-flash", AIProvider.GEMINI)           # Stable version - fast & intelligent
     GEMINI_PRO_25 = ("gemini-2.5-pro", AIProvider.GEMINI)               # Best quality
     GEMINI_FLASH_LITE_25 = ("gemini-2.5-flash-lite", AIProvider.GEMINI) # High-throughput, cost-optimized
 
@@ -141,7 +140,6 @@ class AIModel(Enum):
             'gemini-3-pro': cls.GEMINI_3_PRO,  # Alias
 
             # Gemini 2.5.x (Stable)
-            'gemini-2.5-flash': cls.GEMINI_FLASH_25,
             'gemini-2.5-pro': cls.GEMINI_PRO_25,
             'gemini-2.5-flash-lite': cls.GEMINI_FLASH_LITE_25,
 
@@ -156,6 +154,8 @@ class AIModel(Enum):
             # or stale config resolves to a live model instead of failing.
             'gemini-pro': cls.GEMINI_PRO_LATEST,
             'gemini-2.0-flash': cls.GEMINI_38_FLASH,
+            # Retired 2026-12-01: Google serves it with 3.5 Flash-Lite at the same price.
+            'gemini-2.5-flash': cls.GEMINI_35_FLASH_LITE,
 
             # Claude
             'claude-sonnet-5': cls.CLAUDE_SONNET_5,
