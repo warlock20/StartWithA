@@ -18,27 +18,32 @@
 User-facing messages for failed AI calls.
 
 failure_message(exc, is_admin) turns any exception into fixed text, so exception
-details never reach the UI. Billing, key and model problems are spelled out to
-admins only; other users are told that the administrator has to act.
+details never reach the UI. Billing and key problems are spelled out to admins
+only; other users are told that the administrator has to act. An unavailable model
+may be the user's own choice, so everyone is told they can pick another one.
 """
 
 GENERIC_FAILURE = 'Something went wrong. Please try again.'
 ADMIN_ACTION_NEEDED = 'AI is temporarily unavailable. The administrator needs to fix this.'
 
-# Only an admin can fix these, so only admins see them.
+# Shown to admins. Other users get the _USER_MESSAGES text, or ADMIN_ACTION_NEEDED if there is none.
 _ADMIN_MESSAGES = {
     'billing': 'AI credits are used up. Top up the {provider} billing account to continue.',
+    'spend_limit': 'The AI spending limit was reached. Raise the {provider} limit or wait until it resets.',
     'api_key': 'The AI service rejected the API key. Check the {provider} configuration.',
     'access': 'The AI service denied access. Check the {provider} key and its permissions.',
-    'model': 'The configured AI model is not available. Check the model name.',
+    'model': ('The configured {provider} model is not available. Check the model name, '
+              'or choose another model in Settings → AI.'),
 }
 _USER_MESSAGES = {
+    'model': 'The selected AI model is not available. Choose another model in Settings → AI.',
     'rate_limit': 'The AI usage limit was reached. Wait a few minutes and try again.',
     'unavailable': 'The AI service is temporarily unavailable. Try again shortly.',
     'timeout': 'The AI service took too long to respond. Please try again.',
     'other': 'The AI service could not process this request.',
 }
-_STATUS_KINDS = {402: 'billing', 401: 'api_key', 403: 'access', 404: 'model', 429: 'rate_limit'}
+_STATUS_KINDS = {402: 'billing', 401: 'api_key', 403: 'access', 404: 'model', 408: 'timeout',
+                 429: 'rate_limit'}
 
 # The host comes first: DeepSeek is called through the openai SDK, and the Gemini
 # SDK lets plain httpx errors (timeouts, lost connections) through.
@@ -51,6 +56,8 @@ _PROVIDER_HOSTS = {
 # Matched by module name because the anthropic and openai packages are optional.
 _PROVIDER_SDKS = {'google.genai': 'Gemini', 'anthropic': 'Claude', 'openai': 'OpenAI'}
 _TIMEOUT_CLASSES = {'TimeoutException', 'APITimeoutError'}  # httpx; anthropic and openai
+# Checked after the timeouts, which are subclasses of these.
+_CONNECTION_CLASSES = {'TransportError', 'APIConnectionError'}
 
 # Causes some providers report under a 400 or 429 instead of 401 or 402.
 _API_KEY_MARKERS = ('api_key_invalid', 'api key not valid')  # Gemini 400
@@ -58,6 +65,12 @@ _BILLING_MARKERS = (
     'prepayment credits are depleted',  # Gemini
     'credit balance is too low',        # Claude 400
     'insufficient_quota',               # OpenAI 429
+)
+_SPEND_LIMIT_MARKERS = (
+    'monthly spending cap',                     # Gemini 429, project or billing account
+    'specified api usage limits',               # Claude 400, limit set by the organization
+    'specified workspace api usage limits',     # Claude 400, limit set on the workspace
+    'enforced_spend_limit_reached',             # Claude 429, cap of the usage tier
 )
 
 
@@ -67,9 +80,9 @@ def failure_message(exc, is_admin=False):
     if provider is None:
         return GENERIC_FAILURE
     kind = _kind(exc)
-    if kind in _ADMIN_MESSAGES:
-        return _ADMIN_MESSAGES[kind].format(provider=provider) if is_admin else ADMIN_ACTION_NEEDED
-    return _USER_MESSAGES[kind]
+    if is_admin and kind in _ADMIN_MESSAGES:
+        return _ADMIN_MESSAGES[kind].format(provider=provider)
+    return _USER_MESSAGES.get(kind, ADMIN_ACTION_NEEDED)
 
 
 def _provider(exc):
@@ -88,8 +101,11 @@ def _provider(exc):
 
 
 def _kind(exc):
-    if any(cls.__name__ in _TIMEOUT_CLASSES for cls in type(exc).__mro__):
+    class_names = {cls.__name__ for cls in type(exc).__mro__}
+    if class_names & _TIMEOUT_CLASSES:
         return 'timeout'
+    if class_names & _CONNECTION_CLASSES:
+        return 'unavailable'
     status = _http_status(exc)
     if status in (400, 429):
         text = str(exc).lower()
@@ -97,6 +113,8 @@ def _kind(exc):
             return 'api_key'
         if any(marker in text for marker in _BILLING_MARKERS):
             return 'billing'
+        if any(marker in text for marker in _SPEND_LIMIT_MARKERS):
+            return 'spend_limit'
     if status in _STATUS_KINDS:
         return _STATUS_KINDS[status]
     if status is not None and 500 <= status < 600:

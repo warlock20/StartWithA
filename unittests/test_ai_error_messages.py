@@ -50,7 +50,9 @@ SECRET = 'AIzaSecretKey-internal-detail'
 BILLING = 'AI credits are used up. Top up the {} billing account to continue.'
 API_KEY = 'The AI service rejected the API key. Check the {} configuration.'
 ACCESS = 'The AI service denied access. Check the {} key and its permissions.'
-MODEL = 'The configured AI model is not available. Check the model name.'
+SPEND_LIMIT = 'The AI spending limit was reached. Raise the {} limit or wait until it resets.'
+MODEL = 'The configured {} model is not available. Check the model name, or choose another model in Settings → AI.'
+MODEL_USER = 'The selected AI model is not available. Choose another model in Settings → AI.'
 RATE_LIMIT = 'The AI usage limit was reached. Wait a few minutes and try again.'
 UNAVAILABLE = 'The AI service is temporarily unavailable. Try again shortly.'
 TIMEOUT = 'The AI service took too long to respond. Please try again.'
@@ -85,15 +87,17 @@ def depleted_credits():
     (depleted_credits(), BILLING.format('Gemini'), ADMIN_ACTION_NEEDED),
     (gemini_error(401), API_KEY.format('Gemini'), ADMIN_ACTION_NEEDED),
     (gemini_error(403), ACCESS.format('Gemini'), ADMIN_ACTION_NEEDED),
-    (gemini_error(404), MODEL, ADMIN_ACTION_NEEDED),
+    (gemini_error(404), MODEL.format('Gemini'), MODEL_USER),
     (gemini_error(429, 'RESOURCE_EXHAUSTED'), RATE_LIMIT, RATE_LIMIT),
     (gemini_error(500), UNAVAILABLE, UNAVAILABLE),
     (gemini_error(503), UNAVAILABLE, UNAVAILABLE),
     (httpx.ReadTimeout(SECRET, request=httpx.Request('POST', GEMINI_URL)), TIMEOUT, TIMEOUT),
     (gemini_error(400, 'INVALID_ARGUMENT'), OTHER, OTHER),
-    (httpx.ConnectError(SECRET, request=httpx.Request('POST', GEMINI_URL)), OTHER, OTHER),
+    (gemini_error(408), TIMEOUT, TIMEOUT),
+    (httpx.ConnectError(SECRET, request=httpx.Request('POST', GEMINI_URL)), UNAVAILABLE, UNAVAILABLE),
+    (httpx.RemoteProtocolError(SECRET, request=httpx.Request('POST', GEMINI_URL)), UNAVAILABLE, UNAVAILABLE),
     (ValueError(SECRET), GENERIC_FAILURE, GENERIC_FAILURE),
-], ids=['402', '401', '403', '404', '429', '500', '503', 'timeout', 'other-400', 'connection', 'not-ai'])
+], ids=['402', '401', '403', '404', '429', '500', '503', 'timeout', 'other-400', '408', 'connection', 'disconnect', 'not-ai'])
 def test_each_case_for_admins_and_other_users(exc, admin_text, user_text):
     assert failure_message(exc, is_admin=True) == admin_text
     assert failure_message(exc, is_admin=False) == user_text
@@ -108,6 +112,21 @@ def test_gemini_400_for_an_invalid_key(exc):
     assert failure_message(exc) == ADMIN_ACTION_NEEDED
 
 
+@pytest.mark.parametrize('exc, provider', [
+    (gemini_error(429, 'RESOURCE_EXHAUSTED', 'Your project has exceeded its monthly spending cap.'), 'Gemini'),
+    (gemini_error(429, 'RESOURCE_EXHAUSTED', 'Your billing account has exceeded its monthly spending cap.'),
+     'Gemini'),
+    (sdk_error(anthropic, CLAUDE_URL, 400, 'You have reached your specified API usage limits.'), 'Claude'),
+    (sdk_error(anthropic, CLAUDE_URL, 400, 'You have reached your specified workspace API usage limits.'),
+     'Claude'),
+    (sdk_error(anthropic, CLAUDE_URL, 429, "{'details': {'error_code': 'enforced_spend_limit_reached'}}"),
+     'Claude'),
+], ids=['gemini-project', 'gemini-account', 'claude-organization', 'claude-workspace', 'claude-tier'])
+def test_spending_limits_are_not_ordinary_rate_limits(exc, provider):
+    assert failure_message(exc, is_admin=True) == SPEND_LIMIT.format(provider)
+    assert failure_message(exc) == ADMIN_ACTION_NEEDED
+
+
 @pytest.mark.parametrize('exc, expected', [
     (sdk_error(anthropic, CLAUDE_URL, 402), BILLING.format('Claude')),
     (sdk_error(anthropic, CLAUDE_URL, 400, 'Your credit balance is too low to access the API'),
@@ -115,6 +134,9 @@ def test_gemini_400_for_an_invalid_key(exc):
     (sdk_error(anthropic, CLAUDE_URL, 401), API_KEY.format('Claude')),
     (sdk_error(anthropic, CLAUDE_URL, 529), UNAVAILABLE),
     (anthropic.APITimeoutError(request=httpx.Request('POST', CLAUDE_URL)), TIMEOUT),
+    (anthropic.APIConnectionError(request=httpx.Request('POST', CLAUDE_URL)), UNAVAILABLE),
+    (openai.APIConnectionError(request=httpx.Request('POST', DEEPSEEK_URL)), UNAVAILABLE),
+    (sdk_error(openai, DEEPSEEK_URL, 404), MODEL.format('DeepSeek')),
     (sdk_error(openai, DEEPSEEK_URL, 402), BILLING.format('DeepSeek')),
     (sdk_error(openai, DEEPSEEK_URL, 403), ACCESS.format('DeepSeek')),
     (sdk_error(openai, DEEPSEEK_URL, 429), RATE_LIMIT),
@@ -130,6 +152,7 @@ def test_other_providers_are_named(exc, expected):
 
 @pytest.mark.parametrize('exc', [
     httpx.ReadTimeout(SECRET, request=httpx.Request('GET', 'https://query1.finance.yahoo.com/')),
+    httpx.ConnectError(SECRET, request=httpx.Request('GET', 'https://query1.finance.yahoo.com/')),
     httpx.ReadTimeout(SECRET),  # no request attached
     TimeoutError(SECRET),
 ])
