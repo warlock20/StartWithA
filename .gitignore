@@ -51,6 +51,7 @@ TODOs/
 
 # One-off backups written by data-fix scripts (contain user data)
 data/deleted_idea_*
+mistake_copies_backup*.json
 scripts/*
 
 # ── Files with local overrides (tracked but ignored locally) ──
