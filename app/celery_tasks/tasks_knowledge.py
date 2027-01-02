@@ -38,9 +38,10 @@ from flask import has_app_context
 from sqlalchemy import exists, or_
 
 from app import create_app, db
-from app.celery_tasks.base import GENERIC_FAILURE, TaskFailed, background_task, record_job_run
+from app.celery_tasks.base import TaskFailed, background_task, record_job_run
 from app.models import BackgroundTask, User
 from app.models.knowledge_chunk import KnowledgeChunk
+from app.services.ai.error_messages import GENERIC_FAILURE
 from app.services.argos.knowledge_index import TASK_TYPE, IndexUnavailable, index_user_knowledge
 from app.utils.time_utils import now_utc
 from celery_app import celery
