@@ -168,6 +168,23 @@ def test_a_removed_label_returns_when_added_or_used_again(app_context):
     assert {'Banks', 'macro'} <= set(_values(user, 'wisdom_category'))
 
 
+@pytest.mark.parametrize('name', ['Banks', 'banks', 'BANKS'])
+def test_adding_back_a_name_that_older_entries_spelled_two_ways(app_context, name):
+    user = _make_user()
+    notes = [_note(user, category=value) for value in ('Banks', 'banks')]
+    _values(user, 'wisdom_category')
+    for note in notes:
+        db.session.delete(note)
+    db.session.commit()
+    for label in EntryLabel.query.filter(EntryLabel.user_id == user.id,
+                                         EntryLabel.value.in_(('Banks', 'banks'))).all():
+        delete_label(label)
+
+    assert add_label(user.id, 'wisdom_category', name)['value'] == name
+    assert add_label(user.id, 'wisdom_category', 'bAnKs')['value'] == name  # the one on the list
+    assert [v for v in _values(user, 'wisdom_category') if v.lower() == 'banks'] == [name]
+
+
 def test_a_blank_type_is_never_saved(_app, app_context):
     user = _make_user()
     client = _client_for(_app, user)

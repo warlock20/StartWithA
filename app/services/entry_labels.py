@@ -161,15 +161,19 @@ def add_label(user_id, kind, name):
     # One add at a time per user: the unique constraint compares exact values, so
     # it can't stop 'Banks' and 'banks' sent together. Released by the commit.
     db.session.execute(select(func.pg_advisory_xact_lock(func.hashtext('entry_label'), user_id)))
-    row = next((row for row in _rows(user_id, kind)
-                if key in (_key(row.label), _key(row.value))), None)
+    same = [row for row in _rows(user_id, kind) if key in (_key(row.label), _key(row.value))]
+    # Older entries can have left both 'Banks' and 'banks': take one still on the
+    # list, else the one spelled as typed
+    row = min(same, key=lambda row: (row.hidden, row.value != name), default=None)
     if row is None:
         row = EntryLabel(user_id=user_id, kind=kind, value=name, label=name)
         db.session.add(row)
     elif row.hidden:
         row.hidden = False
         if row.value not in dict(KINDS[kind].starters):
-            row.value = row.label = name  # nothing uses it, so take the new spelling
+            # Nothing uses it, so take the new spelling. No other row has it: that
+            # one would have been picked above.
+            row.value = row.label = name
     db.session.commit()
     return {'id': row.id, 'value': row.value, 'label': row.label,
             'count': _usage(user_id, kind).get(row.value, 0)}

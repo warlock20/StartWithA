@@ -281,8 +281,13 @@
             localStorage.removeItem(DRAFT_KEY);
             return null;
         }
-        document.getElementById('title').value = draft.title || '';
-        if (draft.company_id) {
+        // Keep what was already entered under another category. A company that was
+        // only filled in by the link here gives way to the draft's own.
+        const title = document.getElementById('title');
+        if (!title.value.trim()) title.value = draft.title || '';
+        const company = document.getElementById('company_id').value;
+        const picked = company && company !== '{{ preset_company_id or '' }}';
+        if (draft.company_id && !picked) {
             document.getElementById('company_id').value = draft.company_id;
             document.getElementById('companyDisplayInfo').textContent = draft.company_name || '';
             document.getElementById('selectedCompanyInfo').style.display = 'block';
