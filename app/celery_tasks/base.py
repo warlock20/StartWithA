@@ -26,7 +26,8 @@ Shared scaffolding for Celery tasks tracked by a BackgroundTask row.
 The decorator builds the app context, marks the row running, stores the
 return value as JSON and marks it completed. TaskFailed fails the row with its
 message; any other exception is rolled back, logged with its traceback and
-fails the row with a generic message, so internals never reach the UI.
+fails the row with a safe message from failure_message (specific for AI provider
+errors, generic otherwise), so internals never reach the UI.
 
 Scheduled (beat) jobs have no BackgroundTask row. record_job_run gives them
 the same app-context scaffolding and writes a ScheduledJobRun row per run:
@@ -47,13 +48,12 @@ from flask import has_app_context
 
 from app import create_app, db
 from app.models import BackgroundTask
+from app.services.ai.error_messages import failure_message
 from app.services.scheduled_jobs import finish_run, start_run
 from app.utils.time_utils import now_utc
 from celery_app import celery
 
 logger = logging.getLogger(__name__)
-
-GENERIC_FAILURE = 'Something went wrong. Please try again.'
 
 
 class TaskFailed(Exception):
@@ -93,10 +93,10 @@ def background_task(timeout_message=None, **celery_options):
                     db.session.rollback()
                     logger.error(f"TASK {self.request.id}: {fn.__name__} hit its {soft_limit}s soft time limit")
                     return _fail(task_id, timeout_message)
-                except Exception:
+                except Exception as e:
                     db.session.rollback()
                     logger.exception(f"TASK {self.request.id}: {fn.__name__} failed")
-                    return _fail(task_id, GENERIC_FAILURE)
+                    return _fail(task_id, failure_message(e, is_admin=_owner_is_admin(task_id)))
 
                 task.status = 'completed'
                 task.completed_at = now_utc()
@@ -108,6 +108,11 @@ def background_task(timeout_message=None, **celery_options):
         return run
 
     return decorator
+
+
+def _owner_is_admin(task_id):
+    task = db.session.get(BackgroundTask, task_id)
+    return bool(task and task.user and task.user.is_admin)
 
 
 def _fail(task_id, message):
