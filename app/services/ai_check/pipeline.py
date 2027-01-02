@@ -34,7 +34,7 @@ from app.services.ai_check.stages import (
 )
 from app.utils.time_utils import ensure_timezone_aware, now_utc
 
-STALE_AFTER = timedelta(minutes=30)
+STALE_AFTER = timedelta(minutes=45)  # longer than one pass at the stage limits in tasks_ai_check.py
 FAILED_FILES_KEPT_FOR = timedelta(days=7)  # a failed run keeps its downloads so Retry reuses them
 RUN_LIMIT_WINDOW = timedelta(days=30)
 STAGE_STATUS = {'gathering': 'gathering', 'extracting': 'extracting', 'analyzing': 'analyzing'}

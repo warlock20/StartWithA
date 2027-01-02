@@ -156,7 +156,8 @@ def run_search_budget(run):
 
 
 def stage_model(run, stage):
-    return (run.models or {}).get(stage) or LEGACY_MODELS[stage]
+    """The model that runs `stage` of this run. A retired id frozen on the run resolves to its replacement."""
+    return canonical((run.models or {}).get(stage) or LEGACY_MODELS[stage])
 
 
 def setup_summary(run):

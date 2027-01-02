@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 
 GATHER_SOFT_LIMIT = 300
 EXTRACT_SOFT_LIMIT = 240
-ANALYZE_SOFT_LIMIT = 300
+ANALYZE_SOFT_LIMIT = 900  # Gemini 4 Carbon can think for several minutes; Google advises 15
 RETRY_COUNTDOWN = 15
 
 

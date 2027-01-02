@@ -18,11 +18,14 @@
 
 import pytest
 
+from app.celery_tasks import tasks_ai_check
+from app.models import AICheckRun
 from app.models.user_ai_preferences import UserAIPreference
 from app.services.ai.analytics import TOKEN_PRICING
 from app.services.ai.config import AIModel, get_ai_config
 from app.services.ai.prompt_service import _MODEL_DISPLAY_NAMES, resolve_model_provider
 from app.services.ai_check import setup
+from app.services.ai_check.pipeline import STALE_AFTER
 from app.settings import ai_model_routes
 
 OLD, NEW = 'gemini-4-argon', 'gemini-4-carbon'
@@ -61,3 +64,14 @@ def test_replacement_is_in_every_registry(app_context, saved_old_model):
 
 def test_gemini_preset_resolves(app_context, saved_old_model):
     assert setup.resolve_setup(1, 'gemini')['analyze'] == NEW
+
+
+@pytest.mark.parametrize('stage', setup.STAGES)
+def test_run_frozen_on_the_old_model_uses_the_replacement(stage):
+    assert setup.stage_model(AICheckRun(models={stage: OLD}), stage) == NEW
+
+
+def test_one_pass_at_the_stage_limits_is_not_reaped():
+    limits = (tasks_ai_check.GATHER_SOFT_LIMIT, tasks_ai_check.EXTRACT_SOFT_LIMIT,
+              tasks_ai_check.ANALYZE_SOFT_LIMIT)
+    assert sum(limits) < STALE_AFTER.total_seconds()
