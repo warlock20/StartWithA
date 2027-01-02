@@ -49,6 +49,14 @@ logger = logging.getLogger(__name__)
 
 DEEPSEEK_BASE_URL = "https://api.deepseek.com"
 
+# Reasoning counts towards max_tokens, so a caller's budget for the answer alone can
+# run out before any prose is written. Tool-calling turns never send less than this.
+TOOL_TURN_MIN_OUTPUT_TOKENS = 32_768
+
+# Seconds without data before a tool-calling request is given up. The SDK's default of
+# 600 would let one dead connection use up a companion answer's whole time limit.
+TOOL_TURN_TIMEOUT = 120
+
 _openai_available = False
 _openai_module = None
 
@@ -286,21 +294,24 @@ class DeepseekProvider(AIProvider):
 
     @staticmethod
     def _parse_arguments(name, arguments):
-        """Decode a call's JSON arguments. Unusable ones become {}, so the tool
-        reports what is missing and the model can retry."""
+        """Decode a call's JSON arguments into (arguments, error). Unusable ones give
+        {} and an error for the model, so it can retry; otherwise error is None."""
         try:
             parsed = json.loads(arguments or '{}')
         except json.JSONDecodeError:
             parsed = None
         if not isinstance(parsed, dict):
             logger.warning(f"DeepSeek sent invalid arguments for tool {name}")
-            return {}
-        return parsed
+            return {}, json.dumps({'error': (
+                f'{name} was not run: its arguments were not a valid JSON object. '
+                'Call it again with valid arguments.')})
+        return parsed, None
 
     def generate_turn(self, messages, tools, system=None, max_tokens=1024, temperature=0.3,
                       google_search=False):
         """One turn of a tool-calling conversation. Returns a TurnResult.
 
+        `max_tokens` is raised to TOOL_TURN_MIN_OUTPUT_TOKENS when lower.
         `google_search` is Gemini's grounding; DeepSeek refuses it rather than
         answering ungrounded."""
         if google_search:
@@ -309,9 +320,11 @@ class DeepseekProvider(AIProvider):
         if not self.is_available():
             raise RuntimeError("DeepSeek provider is not available")
 
+        max_tokens = max(max_tokens, TOOL_TURN_MIN_OUTPUT_TOKENS)
         create_params = {
             'model': self._model_enum.model_id,
             'max_tokens': max_tokens,
+            'timeout': TOOL_TURN_TIMEOUT,
             'temperature': temperature,
             'messages': self._messages_to_deepseek(messages, system),
         }
@@ -341,17 +354,17 @@ class DeepseekProvider(AIProvider):
             'reasoning_content': getattr(message, 'reasoning_content', None) or '',
         }
         calls = []
-        if message.tool_calls:
-            raw['tool_calls'] = [{
+        for call in message.tool_calls or []:
+            name = call.function.name
+            arguments, error = self._parse_arguments(name, call.function.arguments)
+            calls.append(ToolCall(id=call.id, name=name, arguments=arguments, error=error))
+            # Replayed as sent, except that invalid JSON could fail the next request.
+            raw.setdefault('tool_calls', []).append({
                 'id': call.id,
                 'type': 'function',
-                'function': {'name': call.function.name,
-                             'arguments': call.function.arguments},
-            } for call in message.tool_calls]
-            calls = [ToolCall(
-                id=call.id, name=call.function.name,
-                arguments=self._parse_arguments(call.function.name, call.function.arguments),
-            ) for call in message.tool_calls]
+                'function': {'name': name,
+                             'arguments': '{}' if error else call.function.arguments or '{}'},
+            })
         return TurnResult(text=message.content, tool_calls=calls, raw=raw)
 
     def generate_json(

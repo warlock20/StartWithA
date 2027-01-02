@@ -262,12 +262,39 @@ def test_deepseek_final_turn_sends_no_tools():
 
 
 @pytest.mark.usefixtures('app_context')
-@pytest.mark.parametrize('arguments', ['{"q": ', '[1]', ''])
-def test_deepseek_unusable_arguments_become_empty(arguments):
+@pytest.mark.parametrize('arguments', ['{"q": ', '[1]'])
+def test_deepseek_unusable_arguments_are_reported_to_the_model(arguments):
+    """The tool doesn't run on defaults, and the broken JSON isn't sent back to the API."""
+    provider, requests = _deepseek_provider([
+        ({'content': None, 'tool_calls': [_deepseek_call(arguments)]}, 'tool_calls'),
+        ({'content': 'done'}, 'stop'),
+    ])
+    executed = []
+    result = run_tool_loop(provider, [{'role': 'user', 'content': 'q'}], [_PING], executed.append)
+    assert result.text == 'done'
+    assert executed == []
+    assistant, tool = requests[1]['messages'][-2:]
+    assert assistant['tool_calls'] == [_deepseek_call('{}')]
+    assert tool['tool_call_id'] == 'c1'
+    assert 'ping was not run' in json.loads(tool['content'])['error']
+
+
+@pytest.mark.usefixtures('app_context')
+def test_deepseek_empty_arguments_mean_no_arguments():
     provider, _ = _deepseek_provider([
-        ({'content': None, 'tool_calls': [_deepseek_call(arguments)]}, 'tool_calls')])
+        ({'content': None, 'tool_calls': [_deepseek_call('')]}, 'tool_calls')])
     turn = provider.generate_turn([{'role': 'user', 'content': 'q'}], [_PING])
-    assert turn.tool_calls[0].arguments == {}
+    assert turn.tool_calls == [ToolCall(id='c1', name='ping', arguments={})]
+    assert turn.raw['tool_calls'] == [_deepseek_call('{}')]
+
+
+@pytest.mark.usefixtures('app_context')
+@pytest.mark.parametrize('asked, sent', [(4096, 32_768), (50_000, 50_000)])
+def test_deepseek_leaves_room_for_reasoning(asked, sent):
+    """Reasoning counts towards max_tokens, so a small answer budget is raised."""
+    provider, requests = _deepseek_provider([({'content': 'ok'}, 'stop')])
+    provider.generate_turn([{'role': 'user', 'content': 'q'}], [_PING], max_tokens=asked)
+    assert requests[0]['max_tokens'] == sent
 
 
 @pytest.mark.usefixtures('app_context')

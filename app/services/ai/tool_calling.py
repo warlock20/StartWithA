@@ -70,11 +70,16 @@ class ToolCall:
     echoed back when the call is replayed into the next turn's history. Providers
     populate it on extraction and restore it when rebuilding the transcript;
     providers that don't use it leave it None.
+
+    `error` is set when the provider could not decode the call's arguments. The
+    loop then hands it to the model as the result instead of running the tool,
+    which might otherwise run on its defaults as if nothing was wrong.
     """
     id: str
     name: str
     arguments: Dict[str, Any]
     signature: Optional[Any] = None
+    error: Optional[str] = None
 
 
 @dataclass
@@ -183,7 +188,7 @@ def run_tool_loop(provider, messages, tools, executor,
                                       tool_calls=turn.tool_calls, raw=turn.raw))
             for call in turn.tool_calls:
                 all_calls.append(call)
-                res = executor(call)
+                res = ToolResult(call.id, call.error) if call.error else executor(call)
                 transcript.append(Message(role='tool', tool_call_id=call.id,
                                           content=res.content))
             continue
