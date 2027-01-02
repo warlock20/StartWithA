@@ -392,6 +392,22 @@ def test_deepseek_leaves_room_for_reasoning(asked, sent):
 
 
 @pytest.mark.usefixtures('app_context')
+def test_deepseek_waits_for_data_but_not_for_a_connection():
+    timeouts = []
+
+    def handle(request):
+        timeouts.append(request.extensions['timeout'])
+        return httpx.Response(400, json={'error': {'message': 'x'}})
+
+    provider, _ = _deepseek_provider([])
+    provider._client = openai.OpenAI(
+        api_key='test', http_client=httpx.Client(transport=httpx.MockTransport(handle)))
+    with pytest.raises(openai.BadRequestError):
+        provider.generate_turn([{'role': 'user', 'content': 'q'}], [])
+    assert (timeouts[0]['connect'], timeouts[0]['read']) == (5, 120)
+
+
+@pytest.mark.usefixtures('app_context')
 @pytest.mark.parametrize('reason', ['length', 'content_filter', 'insufficient_system_resource'])
 def test_deepseek_cut_off_answer_says_so(reason):
     provider, _ = _deepseek_provider([({'content': 'half an ans'}, reason)])

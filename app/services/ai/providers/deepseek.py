@@ -57,6 +57,8 @@ TOOL_TURN_MIN_OUTPUT_TOKENS = 32_768
 # Seconds without data before a tool-calling request is given up. The SDK's default of
 # 600 would let one dead connection use up a companion answer's whole time limit.
 TOOL_TURN_TIMEOUT = 120
+# Seconds to connect (the SDK's default), so an unreachable server fails fast.
+CONNECT_TIMEOUT = 5
 
 _openai_available = False
 _openai_module = None
@@ -327,7 +329,7 @@ class DeepseekProvider(AIProvider):
         create_params = {
             'model': self._model_enum.model_id,
             'max_tokens': max_tokens,
-            'timeout': TOOL_TURN_TIMEOUT,
+            'timeout': _openai_module.Timeout(TOOL_TURN_TIMEOUT, connect=CONNECT_TIMEOUT),
             'temperature': temperature,
             'messages': self._messages_to_deepseek(messages, system),
         }
