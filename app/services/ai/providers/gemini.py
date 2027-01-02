@@ -56,6 +56,23 @@ def gemini_output_tokens(model_id: str, max_tokens: Optional[int]) -> Optional[i
         return max(max_tokens, GEMINI_4_MIN_OUTPUT_TOKENS)
     return max_tokens
 
+
+# Google's migration notes for 3.5 Flash-Lite (the successor of 2.5 Flash): don't send the sampling
+# parameters, and raise the thinking level for tool calls, because its default ("minimal") can end
+# a tool loop early.
+FLASH_LITE_35 = AIModel.GEMINI_35_FLASH_LITE.model_id
+SAMPLING_PARAMS = ('temperature', 'top_p', 'top_k')
+
+
+def apply_request_rules(model_id: str, config: Dict[str, Any]) -> Dict[str, Any]:
+    """The generation config with the model's documented request changes applied."""
+    if model_id != FLASH_LITE_35:
+        return config
+    config = {key: value for key, value in config.items() if key not in SAMPLING_PARAMS}
+    if config.get('tools'):
+        config['thinking_config'] = {'thinking_level': 'MEDIUM'}
+    return config
+
 # ============================================================
 # Module-level Gemini Client (singleton pattern)
 # ============================================================
@@ -207,7 +224,7 @@ class GeminiProvider(AIProvider):
             response = self._client.models.generate_content(
                 model=self._model_enum.model_id,
                 contents=prompt,
-                config=config_dict if config_dict else None
+                config=apply_request_rules(self._model_enum.model_id, config_dict) or None
             )
 
             return self._process_response(response)
@@ -288,7 +305,8 @@ class GeminiProvider(AIProvider):
                 'include_server_side_tool_invocations': True}
 
         response = self._client.models.generate_content(
-            model=self._model_enum.model_id, contents=contents, config=config_dict)
+            model=self._model_enum.model_id, contents=contents,
+            config=apply_request_rules(self._model_enum.model_id, config_dict))
 
         calls, text = [], None
         candidate = response.candidates[0] if getattr(response, 'candidates', None) else None
@@ -367,6 +385,8 @@ class GeminiProvider(AIProvider):
             safety_settings = kwargs.pop('safety_settings', self._get_default_safety_settings())
             if safety_settings:
                 config_dict['safety_settings'] = safety_settings
+
+            config_dict = apply_request_rules(self._model_enum.model_id, config_dict)
 
             # Retry loop for truncated responses
             max_retries = 3
