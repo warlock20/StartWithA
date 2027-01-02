@@ -17,10 +17,13 @@
 """Provider-agnostic tool-calling types + agentic loop (Tasks 3-5)."""
 
 import inspect
+import json
 import os
 import sys
 from types import SimpleNamespace
 
+import httpx
+import openai
 import pytest
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
@@ -29,6 +32,7 @@ from app.services.ai import ai_service
 from app.services.ai.providers import claude as claude_module
 from app.services.ai.providers.base import AIProvider
 from app.services.ai.providers.claude import ClaudeProvider
+from app.services.ai.providers.deepseek import DeepseekProvider
 from app.services.ai.providers.gemini import GeminiProvider
 from app.services.ai.tool_calling import (
     ToolSpec, ToolCall, ToolResult, TurnResult, ToolLoopResult, run_tool_loop,
@@ -123,7 +127,7 @@ def test_loop_passes_google_search_to_every_turn():
 # Provider contract — every tool-capable provider takes the loop's arguments
 # --------------------------------------------------------------------------
 
-@pytest.mark.parametrize('provider_cls', [AIProvider, ClaudeProvider, GeminiProvider])
+@pytest.mark.parametrize('provider_cls', [AIProvider, ClaudeProvider, DeepseekProvider, GeminiProvider])
 def test_generate_turn_accepts_google_search(provider_cls):
     """run_tool_loop always passes google_search, so every provider must accept it."""
     assert 'google_search' in inspect.signature(provider_cls.generate_turn).parameters
@@ -171,6 +175,107 @@ def test_claude_refuses_google_search(monkeypatch):
     with pytest.raises(NotImplementedError, match='Google Search'):
         provider.generate_turn([{'role': 'user', 'content': 'q'}], [], google_search=True)
     assert provider._client.calls == []
+
+
+def _deepseek_provider(replies):
+    """A DeepseekProvider on the real OpenAI SDK, with HTTP answered from `replies`.
+
+    Returns (provider, requests); `requests` collects the JSON bodies sent.
+    """
+    requests = []
+
+    def handle(request):
+        requests.append(json.loads(request.content))
+        message, finish_reason = replies[len(requests) - 1]
+        return httpx.Response(200, json={
+            'id': 'r', 'object': 'chat.completion', 'created': 0, 'model': 'm',
+            'choices': [{'index': 0, 'finish_reason': finish_reason,
+                         'message': {'role': 'assistant', **message}}]})
+
+    provider = DeepseekProvider()
+    provider._client = openai.OpenAI(
+        api_key='test', base_url='https://deepseek.test',
+        http_client=httpx.Client(transport=httpx.MockTransport(handle)))
+    return provider, requests
+
+
+def _deepseek_call(arguments, call_id='c1'):
+    return {'id': call_id, 'type': 'function',
+            'function': {'name': 'ping', 'arguments': arguments}}
+
+
+_PING = ToolSpec('ping', 'd', {'type': 'object', 'properties': {}})
+
+
+@pytest.mark.usefixtures('app_context')
+def test_loop_runs_on_deepseek():
+    """Parallel calls run, and the turn is replayed with its reasoning."""
+    calls = [_deepseek_call('{"q": "x"}'), _deepseek_call('{}', 'c2')]
+    provider, requests = _deepseek_provider([
+        ({'content': None, 'reasoning_content': 'need data', 'tool_calls': calls}, 'tool_calls'),
+        ({'content': 'final answer', 'reasoning_content': 'done'}, 'stop'),
+    ])
+    assert provider.supports_tools()
+    result = run_tool_loop(provider, [{'role': 'user', 'content': 'q'}], [_PING],
+                           lambda c: ToolResult(id=c.id, content=f'DATA {c.id}'),
+                           system='sys')
+
+    assert result.text == 'final answer'
+    assert [c.arguments for c in result.calls] == [{'q': 'x'}, {}]
+    assert requests[0]['tools'] == [{'type': 'function', 'function': {
+        'name': 'ping', 'description': 'd', 'parameters': _PING.parameters}}]
+    assert requests[1]['messages'] == [
+        {'role': 'system', 'content': 'sys'},
+        {'role': 'user', 'content': 'q'},
+        {'role': 'assistant', 'content': '', 'reasoning_content': 'need data',
+         'tool_calls': calls},
+        {'role': 'tool', 'tool_call_id': 'c1', 'content': 'DATA c1'},
+        {'role': 'tool', 'tool_call_id': 'c2', 'content': 'DATA c2'},
+    ]
+
+
+@pytest.mark.usefixtures('app_context')
+def test_deepseek_history_carries_reasoning_content():
+    """Saved chat history has no reasoning; DeepSeek rejects the request if the field is absent."""
+    provider, requests = _deepseek_provider([({'content': 'ok'}, 'stop')])
+    provider.generate_turn([
+        {'role': 'user', 'content': 'q1'},
+        {'role': 'assistant', 'content': 'a1'},
+        {'role': 'user', 'content': 'q2'},
+    ], [_PING])
+    assert requests[0]['messages'][1] == {
+        'role': 'assistant', 'content': 'a1', 'reasoning_content': ''}
+
+
+@pytest.mark.usefixtures('app_context')
+def test_deepseek_final_turn_sends_no_tools():
+    """At the hop cap the loop passes no tools, and an empty list must not be sent."""
+    provider, requests = _deepseek_provider([
+        ({'content': None, 'tool_calls': [_deepseek_call('{}')]}, 'tool_calls'),
+        ({'content': None, 'tool_calls': [_deepseek_call('{}')]}, 'tool_calls'),
+        ({'content': 'prose'}, 'stop'),
+    ])
+    result = run_tool_loop(provider, [{'role': 'user', 'content': 'q'}], [_PING],
+                           lambda c: ToolResult(id=c.id, content='x'), max_hops=1)
+    assert result.text == 'prose'
+    assert 'tools' not in requests[2]
+
+
+@pytest.mark.usefixtures('app_context')
+@pytest.mark.parametrize('arguments', ['{"q": ', '[1]', ''])
+def test_deepseek_unusable_arguments_become_empty(arguments):
+    provider, _ = _deepseek_provider([
+        ({'content': None, 'tool_calls': [_deepseek_call(arguments)]}, 'tool_calls')])
+    turn = provider.generate_turn([{'role': 'user', 'content': 'q'}], [_PING])
+    assert turn.tool_calls[0].arguments == {}
+
+
+@pytest.mark.usefixtures('app_context')
+def test_deepseek_refuses_google_search():
+    provider, requests = _deepseek_provider([])
+    with pytest.raises(NotImplementedError, match='Google Search'):
+        provider.generate_turn([{'role': 'user', 'content': 'q'}], [], google_search=True)
+    assert requests == []
 
 
 # --------------------------------------------------------------------------

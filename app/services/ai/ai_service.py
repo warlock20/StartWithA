@@ -308,7 +308,7 @@ class AIService:
         """
         Run an agentic tool-calling loop.
 
-        Routes to a tool-capable provider (Gemini/Claude) and drives the
+        Routes to a tool-capable provider (Gemini/Claude/DeepSeek) and drives the
         model ⇄ tool conversation via `run_tool_loop`. See
         `app.services.ai.tool_calling` for the neutral contract.
 

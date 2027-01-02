@@ -39,6 +39,7 @@ from .base import AIProvider, strip_code_fences
 from ..config import get_ai_config, AIModel, AIProvider as AIProviderEnum
 from ..analytics import log_prompt_usage
 from app.utils.time_utils import now_utc
+from app.services.ai.tool_calling import Message, TurnResult, ToolCall
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +91,7 @@ class DeepseekProvider(AIProvider):
     Features:
     - OpenAI SDK compatible (drop-in)
     - JSON mode support
+    - Tool-calling, in thinking mode too
     - Cost-effective for high-volume tasks
     """
 
@@ -243,6 +245,114 @@ class DeepseekProvider(AIProvider):
                     success=success,
                     error_message=error_message,
                 )
+
+    def supports_tools(self) -> bool:
+        return True
+
+    def _messages_to_deepseek(self, messages, system=None):
+        """Translate a neutral transcript (Message objects or dicts) into
+        OpenAI-style message dicts.
+
+        In thinking mode, a request that offers tools is rejected with a 400 if an
+        earlier assistant message lacks `reasoning_content`. Turns made in this loop
+        are replayed from `raw`, reasoning included. Saved chat history and turns
+        from other providers have no reasoning to send, so they carry an empty one.
+        """
+        out = []
+        if system:
+            out.append({'role': 'system', 'content': system})
+        for raw_msg in messages:
+            msg = Message.coerce(raw_msg)
+            if msg.role == 'tool':
+                out.append({'role': 'tool', 'tool_call_id': msg.tool_call_id,
+                            'content': msg.content})
+            elif msg.role == 'assistant':
+                if isinstance(msg.raw, dict):
+                    out.append(msg.raw)
+                    continue
+                entry = {'role': 'assistant', 'content': msg.content,
+                         'reasoning_content': ''}
+                if msg.tool_calls:
+                    entry['tool_calls'] = [{
+                        'id': call.id,
+                        'type': 'function',
+                        'function': {'name': call.name,
+                                     'arguments': json.dumps(call.arguments)},
+                    } for call in msg.tool_calls]
+                out.append(entry)
+            else:  # user
+                out.append({'role': 'user', 'content': msg.content})
+        return out
+
+    @staticmethod
+    def _parse_arguments(name, arguments):
+        """Decode a call's JSON arguments. Unusable ones become {}, so the tool
+        reports what is missing and the model can retry."""
+        try:
+            parsed = json.loads(arguments or '{}')
+        except json.JSONDecodeError:
+            parsed = None
+        if not isinstance(parsed, dict):
+            logger.warning(f"DeepSeek sent invalid arguments for tool {name}")
+            return {}
+        return parsed
+
+    def generate_turn(self, messages, tools, system=None, max_tokens=1024, temperature=0.3,
+                      google_search=False):
+        """One turn of a tool-calling conversation. Returns a TurnResult.
+
+        `google_search` is Gemini's grounding; DeepSeek refuses it rather than
+        answering ungrounded."""
+        if google_search:
+            raise NotImplementedError(
+                f"{self.model_name} has no Google Search grounding in the tool loop")
+        if not self.is_available():
+            raise RuntimeError("DeepSeek provider is not available")
+
+        create_params = {
+            'model': self._model_enum.model_id,
+            'max_tokens': max_tokens,
+            'temperature': temperature,
+            'messages': self._messages_to_deepseek(messages, system),
+        }
+        if tools:
+            create_params['tools'] = [{
+                'type': 'function',
+                'function': {
+                    'name': t.name,
+                    'description': t.description,
+                    'parameters': t.parameters,
+                },
+            } for t in tools]
+
+        response = self._client.chat.completions.create(**create_params)
+        if not response.choices:
+            raise ValueError("Empty response from DeepSeek")
+
+        choice = response.choices[0]
+        if choice.finish_reason == 'length':
+            logger.warning(
+                f"DeepSeek turn hit max_tokens={max_tokens} (reasoning counts towards it)")
+
+        message = choice.message
+        raw = {
+            'role': 'assistant',
+            'content': message.content or '',
+            'reasoning_content': getattr(message, 'reasoning_content', None) or '',
+        }
+        calls = []
+        if message.tool_calls:
+            raw['tool_calls'] = [{
+                'id': call.id,
+                'type': 'function',
+                'function': {'name': call.function.name,
+                             'arguments': call.function.arguments},
+            } for call in message.tool_calls]
+            calls = [ToolCall(
+                id=call.id, name=call.function.name,
+                arguments=self._parse_arguments(call.function.name, call.function.arguments),
+            ) for call in message.tool_calls]
+        return TurnResult(text=message.content, tool_calls=calls, raw=raw)
 
     def generate_json(
         self,
