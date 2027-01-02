@@ -43,6 +43,7 @@ import logging
 from typing import Dict, List, Optional, Any
 
 from .base import AIProvider, strip_code_fences
+from .time_limit import http_client, stop_at_time_limit
 from ..config import get_ai_config, AIModel, AIProvider as AIProviderEnum
 from ..prompt_service import get_intelligence_prompt
 from ..analytics import log_prompt_usage
@@ -143,7 +144,8 @@ class ClaudeProvider(AIProvider):
         self._client = None
         if _anthropic_available and self._config.claude_api_key:
             try:
-                self._client = _anthropic.Anthropic(api_key=self._config.claude_api_key)
+                self._client = _anthropic.Anthropic(
+                    api_key=self._config.claude_api_key, http_client=http_client(_anthropic))
                 logger.debug(f"ClaudeProvider created with model: {self._model_enum.model_id}")
             except Exception as e:
                 logger.error(f"Failed to create Claude client: {e}")
@@ -229,7 +231,8 @@ class ClaudeProvider(AIProvider):
             if stop_sequences is not None:
                 create_params["stop_sequences"] = stop_sequences
 
-            message = self._client.messages.create(**create_params)
+            with stop_at_time_limit():
+                message = self._client.messages.create(**create_params)
 
             # Extract token usage from response
             if hasattr(message, 'usage'):
@@ -324,7 +327,8 @@ class ClaudeProvider(AIProvider):
                 'input_schema': t.parameters,
             } for t in tools]
 
-        response = self._client.messages.create(**create_params)
+        with stop_at_time_limit():
+            response = self._client.messages.create(**create_params)
 
         calls, text = [], None
         for block in response.content:
@@ -341,7 +345,7 @@ class ClaudeProvider(AIProvider):
         Streams (long inputs, server tools) and returns the final message as a plain dict,
         so callers never depend on SDK block classes that differ between versions.
         """
-        with self._client.messages.stream(**params) as stream:
+        with stop_at_time_limit(), self._client.messages.stream(**params) as stream:
             message = stream.get_final_message()
         return message.model_dump(mode='json', exclude_none=True)
 

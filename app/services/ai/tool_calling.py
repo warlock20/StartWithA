@@ -52,6 +52,13 @@ _EMPTY_ANSWER_FALLBACK = (
     "Try narrowing it or asking about one holding at a time."
 )
 
+# Added to an answer the provider cut short, which would otherwise read as complete.
+_CUT_OFF_NOTE = "_This answer was cut off before it was finished. Try asking again._"
+
+
+class AnswerCutOff(RuntimeError):
+    """The provider ended the final turn early, before any of the answer was written."""
+
 
 @dataclass
 class ToolSpec:
@@ -70,11 +77,16 @@ class ToolCall:
     echoed back when the call is replayed into the next turn's history. Providers
     populate it on extraction and restore it when rebuilding the transcript;
     providers that don't use it leave it None.
+
+    `error` is set when the provider could not decode the call's arguments. The
+    loop then hands it to the model as the result instead of running the tool,
+    which might otherwise run on its defaults as if nothing was wrong.
     """
     id: str
     name: str
     arguments: Dict[str, Any]
     signature: Optional[Any] = None
+    error: Optional[str] = None
 
 
 @dataclass
@@ -144,6 +156,8 @@ class TurnResult:
     tool_calls: List[ToolCall] = field(default_factory=list)
     raw: Any = None
     """The provider's own turn object, for verbatim replay. See Message.raw."""
+    cut_off: bool = False
+    """The provider ended the turn early (token limit, content filter, no capacity)."""
 
 
 def run_tool_loop(provider, messages, tools, executor,
@@ -167,6 +181,9 @@ def run_tool_loop(provider, messages, tools, executor,
         system:      optional system prompt
         max_hops:    maximum tool-execution rounds before forcing an answer
         google_search: ground every turn on Google's built-in search alongside `tools`
+
+    Raises:
+        AnswerCutOff: the provider ended the final turn early, with no text
     """
     transcript: List[Message] = [Message.coerce(m) for m in messages]
     all_calls: List[ToolCall] = []
@@ -183,7 +200,7 @@ def run_tool_loop(provider, messages, tools, executor,
                                       tool_calls=turn.tool_calls, raw=turn.raw))
             for call in turn.tool_calls:
                 all_calls.append(call)
-                res = executor(call)
+                res = ToolResult(call.id, call.error) if call.error else executor(call)
                 transcript.append(Message(role='tool', tool_call_id=call.id,
                                           content=res.content))
             continue
@@ -209,11 +226,14 @@ def _answer_text(turn: TurnResult) -> str:
 
     A turn can carry no text at all (the model spent the turn on a tool request,
     or ran the output budget down on reasoning), and returning '' from here shows
-    up as a blank answer that the caller still reports as a success.
+    up as a blank answer that the caller still reports as a success. A turn that was
+    cut off says so, or raises AnswerCutOff if it has no text.
     """
     text = (turn.text or '').strip()
     if text:
-        return text
+        return f'{text}\n\n{_CUT_OFF_NOTE}' if turn.cut_off else text
+    if turn.cut_off:
+        raise AnswerCutOff('The model was cut off before it wrote an answer')
     logger.warning(
         "model turn produced no text "
         f"(tool_calls={[c.name for c in turn.tool_calls]}); returning fallback")

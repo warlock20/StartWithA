@@ -36,9 +36,11 @@ import logging
 from typing import Dict, List, Optional, Any
 
 from .base import AIProvider, strip_code_fences
+from .time_limit import http_client, stop_at_time_limit
 from ..config import get_ai_config, AIModel, AIProvider as AIProviderEnum
 from ..analytics import log_prompt_usage
 from app.utils.time_utils import now_utc
+from app.services.ai.tool_calling import Message, TurnResult, ToolCall
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +49,16 @@ logger = logging.getLogger(__name__)
 # ============================================================
 
 DEEPSEEK_BASE_URL = "https://api.deepseek.com"
+
+# Reasoning counts towards max_tokens, so a caller's budget for the answer alone can
+# run out before any prose is written. Tool-calling turns never send less than this.
+TOOL_TURN_MIN_OUTPUT_TOKENS = 32_768
+
+# Seconds without data before a tool-calling request is given up. The SDK's default of
+# 600 would let one dead connection use up a companion answer's whole time limit.
+TOOL_TURN_TIMEOUT = 120
+# Seconds to connect (the SDK's default), so an unreachable server fails fast.
+CONNECT_TIMEOUT = 5
 
 _openai_available = False
 _openai_module = None
@@ -90,6 +102,7 @@ class DeepseekProvider(AIProvider):
     Features:
     - OpenAI SDK compatible (drop-in)
     - JSON mode support
+    - Tool-calling, in thinking mode too
     - Cost-effective for high-volume tasks
     """
 
@@ -119,6 +132,7 @@ class DeepseekProvider(AIProvider):
                 self._client = _openai_module.OpenAI(
                     api_key=self._config.deepseek_api_key,
                     base_url=DEEPSEEK_BASE_URL,
+                    http_client=http_client(_openai_module),
                 )
                 logger.debug(f"DeepseekProvider created with model: {self._model_enum.model_id}")
             except Exception as e:
@@ -208,7 +222,8 @@ class DeepseekProvider(AIProvider):
             if stop_sequences:
                 create_params["stop"] = stop_sequences
 
-            response = self._client.chat.completions.create(**create_params)
+            with stop_at_time_limit():
+                response = self._client.chat.completions.create(**create_params)
 
             # Extract usage
             if response.usage:
@@ -243,6 +258,123 @@ class DeepseekProvider(AIProvider):
                     success=success,
                     error_message=error_message,
                 )
+
+    def supports_tools(self) -> bool:
+        return True
+
+    def _messages_to_deepseek(self, messages, system=None):
+        """Translate a neutral transcript (Message objects or dicts) into
+        OpenAI-style message dicts.
+
+        In thinking mode, a request that offers tools is rejected with a 400 if an
+        earlier assistant message lacks `reasoning_content`. Turns made in this loop
+        are replayed from `raw`, reasoning included. Saved chat history and turns
+        from other providers have no reasoning to send, so they carry an empty one.
+        """
+        out = []
+        if system:
+            out.append({'role': 'system', 'content': system})
+        for raw_msg in messages:
+            msg = Message.coerce(raw_msg)
+            if msg.role == 'tool':
+                out.append({'role': 'tool', 'tool_call_id': msg.tool_call_id,
+                            'content': msg.content})
+            elif msg.role == 'assistant':
+                if isinstance(msg.raw, dict):
+                    out.append(msg.raw)
+                    continue
+                entry = {'role': 'assistant', 'content': msg.content,
+                         'reasoning_content': ''}
+                if msg.tool_calls:
+                    entry['tool_calls'] = [{
+                        'id': call.id,
+                        'type': 'function',
+                        'function': {'name': call.name,
+                                     'arguments': json.dumps(call.arguments)},
+                    } for call in msg.tool_calls]
+                out.append(entry)
+            else:  # user
+                out.append({'role': 'user', 'content': msg.content})
+        return out
+
+    @staticmethod
+    def _parse_arguments(name, arguments):
+        """Decode a call's JSON arguments into (arguments, error). Unusable ones give
+        {} and an error for the model, so it can retry; otherwise error is None."""
+        try:
+            parsed = json.loads(arguments or '{}')
+        except json.JSONDecodeError:
+            parsed = None
+        if not isinstance(parsed, dict):
+            logger.warning(f"DeepSeek sent invalid arguments for tool {name}")
+            return {}, json.dumps({'error': (
+                f'{name} was not run: its arguments were not a valid JSON object. '
+                'Call it again with valid arguments.')})
+        return parsed, None
+
+    def generate_turn(self, messages, tools, system=None, max_tokens=1024, temperature=0.3,
+                      google_search=False):
+        """One turn of a tool-calling conversation. Returns a TurnResult.
+
+        `max_tokens` is raised to TOOL_TURN_MIN_OUTPUT_TOKENS when lower.
+        `google_search` is Gemini's grounding; DeepSeek refuses it rather than
+        answering ungrounded."""
+        if google_search:
+            raise NotImplementedError(
+                f"{self.model_name} has no Google Search grounding in the tool loop")
+        if not self.is_available():
+            raise RuntimeError("DeepSeek provider is not available")
+
+        max_tokens = max(max_tokens, TOOL_TURN_MIN_OUTPUT_TOKENS)
+        create_params = {
+            'model': self._model_enum.model_id,
+            'max_tokens': max_tokens,
+            'timeout': _openai_module.Timeout(TOOL_TURN_TIMEOUT, connect=CONNECT_TIMEOUT),
+            'temperature': temperature,
+            'messages': self._messages_to_deepseek(messages, system),
+        }
+        if tools:
+            create_params['tools'] = [{
+                'type': 'function',
+                'function': {
+                    'name': t.name,
+                    'description': t.description,
+                    'parameters': t.parameters,
+                },
+            } for t in tools]
+
+        with stop_at_time_limit():
+            response = self._client.chat.completions.create(**create_params)
+        if not response.choices:
+            raise ValueError("Empty response from DeepSeek")
+
+        choice = response.choices[0]
+        # Anything else ended the turn early: 'length' (max_tokens, which reasoning counts
+        # towards), 'content_filter' or 'insufficient_system_resource'.
+        cut_off = choice.finish_reason not in ('stop', 'tool_calls')
+        if cut_off:
+            logger.warning(f"DeepSeek turn was cut off: finish_reason={choice.finish_reason}, "
+                           f"max_tokens={max_tokens}")
+
+        message = choice.message
+        raw = {
+            'role': 'assistant',
+            'content': message.content or '',
+            'reasoning_content': getattr(message, 'reasoning_content', None) or '',
+        }
+        calls = []
+        for call in message.tool_calls or []:
+            name = call.function.name
+            arguments, error = self._parse_arguments(name, call.function.arguments)
+            calls.append(ToolCall(id=call.id, name=name, arguments=arguments, error=error))
+            # Replayed as sent, except that invalid JSON could fail the next request.
+            raw.setdefault('tool_calls', []).append({
+                'id': call.id,
+                'type': 'function',
+                'function': {'name': name,
+                             'arguments': '{}' if error else call.function.arguments or '{}'},
+            })
+        return TurnResult(text=message.content, tool_calls=calls, raw=raw, cut_off=cut_off)
 
     def generate_json(
         self,
@@ -304,7 +436,8 @@ IMPORTANT: Respond ONLY with valid JSON. No markdown code blocks, no explanation
             if top_p is not None:
                 create_params["top_p"] = top_p
 
-            response = self._client.chat.completions.create(**create_params)
+            with stop_at_time_limit():
+                response = self._client.chat.completions.create(**create_params)
 
             # Extract usage
             if response.usage:

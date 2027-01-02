@@ -33,6 +33,7 @@ import hashlib
 import logging
 import dataclasses
 
+from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import case, func, or_
 
 from app import db
@@ -227,6 +228,8 @@ class ToolExecutor:
         try:
             data = handler(call.arguments or {})
             return ToolResult(call.id, json.dumps(data, default=str))
+        except SoftTimeLimitExceeded:  # the whole answer is out of time, not just this tool
+            raise
         except Exception as e:
             logger.warning(f"companion tool {call.name} failed: {e}")
             return ToolResult(call.id, json.dumps({'error': f'Tool failed: {e}'}))

@@ -42,6 +42,7 @@ from app.services.ai.ai_service import AIService
 from app.services.ai.config import AIModel
 from app.services.ai.error_messages import ADMIN_ACTION_NEEDED, GENERIC_FAILURE, failure_message
 from app.services.ai.providers.gemini import GeminiProvider
+from app.services.ai.tool_calling import AnswerCutOff
 from app.services.argos import agent as agent_module
 from app.services.portfolio_data_extractor import PortfolioDataExtractor
 
@@ -232,6 +233,18 @@ def test_raw_exception_text_never_reaches_the_user(run_task, monkeypatch, exc, i
     assert returned['status'] == 'failed'
     assert returned['message'] == row.error_message == failure_message(exc, is_admin)
     assert SECRET not in returned['message']
+
+
+def test_companion_says_when_the_ai_stopped_before_answering(run_task, monkeypatch):
+    def ask(*args):
+        raise AnswerCutOff('internal')
+    monkeypatch.setattr(agent_module.CompanionAgent, 'ask', ask)
+
+    returned, row = run_task(companion_ask_task, 'hi', [], {}, is_admin=False)
+
+    assert row.status == 'failed'
+    assert returned['message'] == row.error_message
+    assert row.error_message.startswith('The AI stopped before it wrote an answer.')
 
 
 def test_non_ai_task_keeps_the_generic_message(run_task, monkeypatch):
