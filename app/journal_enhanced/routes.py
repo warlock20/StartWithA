@@ -14,7 +14,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-from flask import render_template, request, redirect, url_for, flash, jsonify, send_from_directory, abort, session, current_app
+from flask import render_template, request, redirect, url_for, flash, jsonify, send_file, abort, session, current_app
 from flask_login import current_user, login_required
 from app import db
 from app.models import (JournalEntry, ThesisEvolution, LearningNote, EntryLabel,
@@ -38,9 +38,10 @@ from app.services.findings import (
     FINDING_TYPES, MUST_EXIT, MUST_EXIT_NEEDS_COMPANY_MESSAGE, LastExitRuleError,
     assert_can_remove_must_exit, finding_signal, finding_text_from_editor, replace_must_exit,
 )
+from app.services.journal_attachments import (
+    add_attachments, attachment_path, delete_files, rejected_message, remove_attachments,
+)
 from sqlalchemy.orm import contains_eager
-import os
-from werkzeug.utils import secure_filename
 import json
 import logging
 from app.services.research_journal_intelligence import (
@@ -50,13 +51,6 @@ from app.services.research_journal_intelligence import (
 )
 
 logger = logging.getLogger(__name__)
-
-# File upload configuration
-ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif', 'pdf', 'xlsx', 'xls', 'doc', 'docx'}
-
-def allowed_file(filename):
-    return '.' in filename and \
-           filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
 
 
 def _build_wisdom_entry():
@@ -204,10 +198,12 @@ def new_entry():
         if entry_type == MUST_EXIT and not company_id:
             # The DB refuses a rule without a company; keep what was typed
             flash(MUST_EXIT_NEEDS_COMPANY_MESSAGE, 'error')
+            _flash_choose_files_again()
             return _render_new_entry_form(form_data=request.form)
 
         if not content:
             flash('Content is required', 'error')
+            _flash_choose_files_again()
             return redirect(url_for('journal_enhanced.new_entry'))
 
         # Extract tags from content
@@ -260,38 +256,14 @@ def new_entry():
         
         db.session.add(entry)
         
-        # Handle file attachments
-        if 'attachments' in request.files:
-            files = request.files.getlist('attachments')
-            for file in files:
-                if file and allowed_file(file.filename):
-                    filename = secure_filename(file.filename)
-                    # Create upload directory if it doesn't exist
-                    upload_dir = os.path.join('app', 'static', 'uploads', 'journal', str(current_user.id))
-                    os.makedirs(upload_dir, exist_ok=True)
-                    
-                    # Save file with timestamp to avoid conflicts
-                    timestamp = now_utc().strftime('%Y%m%d_%H%M%S')
-                    filename = f"{timestamp}_{filename}"
-                    filepath = os.path.join(upload_dir, filename)
-                    file.save(filepath)
-                    
-                    # Create attachment record
-                    # Store relative path for URL generation
-                    relative_path = f"uploads/journal/{current_user.id}/{filename}"
-                    attachment = JournalAttachment(
-                        entry=entry,
-                        filename=filename,
-                        file_type=filename.rsplit('.', 1)[1].lower(),
-                        file_path=relative_path,
-                        file_size=os.path.getsize(filepath)
-                    )
-                    db.session.add(attachment)
-        
+        saved_files = []
         try:
+            saved_files, rejected = add_attachments(entry, request.files.getlist('attachments'))
             db.session.commit()
             
             flash('Journal entry created successfully!', 'success')
+            if rejected:
+                flash(rejected_message(rejected), 'warning')
             if entry_type == 'thesis_update':
                 flash('This was saved as a journal note only. Record a new thesis '
                       'version from the position\'s thesis form.', 'info')
@@ -301,9 +273,18 @@ def new_entry():
         except Exception:
             current_app.logger.exception('Error creating entry')
             db.session.rollback()
+            delete_files(saved_files)
             flash('Error creating entry. Please try again.', 'error')
+            _flash_choose_files_again()
+            return _render_new_entry_form(form_data=request.form)
 
     return _render_new_entry_form()
+
+
+def _flash_choose_files_again():
+    """A browser can't refill a file input, so say that the files are not kept."""
+    if any(file.filename for file in request.files.getlist('attachments')):
+        flash('Your files were not saved. Please choose them again.', 'warning')
 
 
 def _render_new_entry_form(form_data=None):
@@ -383,14 +364,20 @@ def edit_entry(entry_id):
 
        _apply_entry_form(entry, new_type, new_company_id)
 
+       saved_files = []
        try:
+           saved_files, rejected = add_attachments(entry, request.files.getlist('attachments'))
            db.session.commit()
            flash('Entry updated successfully!', 'success')
+           if rejected:
+               flash(rejected_message(rejected), 'warning')
            return redirect(url_for('journal_enhanced.entry_detail', entry_id=entry.id))
        except Exception:
            current_app.logger.exception('Error updating entry')
            db.session.rollback()
+           delete_files(saved_files)
            flash('Error updating entry. Please try again.', 'error')
+           _flash_choose_files_again()
 
    return _render_edit_entry_form(entry)
 
@@ -410,6 +397,7 @@ def _render_unsaved_edit(entry, entry_type, company_id, message):
    rolled back so they never reach the database.
    """
    flash(message, 'error')
+   _flash_choose_files_again()
    with db.session.no_autoflush:
        _apply_entry_form(entry, entry_type, company_id)
        page = _render_edit_entry_form(entry)
@@ -908,73 +896,32 @@ def knowledge_hub():
                          starred_only=starred_only,
                          sort_by=sort_by)
 
+def _send_attachment(attachment_id, as_attachment):
+    attachment = JournalAttachment.query.get_or_404(attachment_id)
+
+    # Security check: ensure user owns the journal entry
+    if attachment.entry.user_id != current_user.id:
+        abort(403)
+
+    path = attachment_path(attachment)
+    if path is None:
+        flash('Attachment file not found', 'error')
+        abort(404)
+    return send_file(path, as_attachment=as_attachment, download_name=attachment.filename)
+
+
 @journal_enhanced_bp.route('/attachment/<int:attachment_id>')
 @login_required
 def view_attachment(attachment_id):
     """Serve attachment files for viewing/downloading"""
-    attachment = JournalAttachment.query.get_or_404(attachment_id)
-    
-    # Security check: ensure user owns the journal entry
-    if attachment.entry.user_id != current_user.id:
-        abort(403)
-    
-    # Get the file path
-    if attachment.file_path:
-        file_path = attachment.file_path
-    else:
-        # Fallback to constructed path
-        file_path = f"uploads/journal/{current_user.id}/{attachment.filename}"
-    
-    # Full file path
-    full_path = os.path.join(os.getcwd(), 'app', 'static', file_path)
-    
-    if not os.path.exists(full_path):
-        flash('Attachment file not found', 'error')
-        abort(404)
-    
-    # Get directory and filename
-    directory = os.path.dirname(full_path)
-    filename = os.path.basename(full_path)
-    
-    try:
-        return send_from_directory(directory, filename, as_attachment=False)
-    except Exception:
-        flash('Error accessing attachment', 'error')
-        abort(500)
+    return _send_attachment(attachment_id, as_attachment=False)
+
 
 @journal_enhanced_bp.route('/attachment/<int:attachment_id>/download')
-@login_required  
+@login_required
 def download_attachment(attachment_id):
     """Download attachment files"""
-    attachment = JournalAttachment.query.get_or_404(attachment_id)
-    
-    # Security check: ensure user owns the journal entry
-    if attachment.entry.user_id != current_user.id:
-        abort(403)
-    
-    # Get the file path
-    if attachment.file_path:
-        file_path = attachment.file_path
-    else:
-        # Fallback to constructed path
-        file_path = f"uploads/journal/{current_user.id}/{attachment.filename}"
-    
-    # Full file path
-    full_path = os.path.join(os.getcwd(), 'app', 'static', file_path)
-    
-    if not os.path.exists(full_path):
-        flash('Attachment file not found', 'error')
-        abort(404)
-    
-    # Get directory and filename
-    directory = os.path.dirname(full_path)
-    filename = os.path.basename(full_path)
-    
-    try:
-        return send_from_directory(directory, filename, as_attachment=True)
-    except Exception:
-        flash('Error downloading attachment', 'error')
-        abort(500)
+    return _send_attachment(attachment_id, as_attachment=True)
 
 @journal_enhanced_bp.route('/entry/<int:entry_id>/delete', methods=['POST'])
 @login_required
@@ -989,17 +936,10 @@ def delete_entry(entry_id):
         return redirect(url_for('journal_enhanced.entry_detail', entry_id=entry_id))
 
     try:
-        # Delete associated attachments and their files
-        for attachment in entry.attachments:
-            # Delete the file from filesystem
-            if attachment.file_path:
-                full_path = os.path.join(os.getcwd(), 'app', 'static', attachment.file_path)
-                if os.path.exists(full_path):
-                    os.remove(full_path)
-
-        # Delete the entry (cascades to attachments)
+        files = remove_attachments(JournalEntry.id == entry.id)
         db.session.delete(entry)
         db.session.commit()
+        delete_files(files)
 
         flash('Journal entry deleted successfully', 'success')
         return redirect(url_for('journal_enhanced.knowledge_hub', type='research'))

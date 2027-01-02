@@ -75,6 +75,7 @@ from app.models import PortfolioPosition
 from app.services.currency_service import CurrencyService
 from app.services.company_state import company_state, company_states
 from app.services.company_isin import check_company_isin, set_company_isin
+from app.services.journal_attachments import delete_files, remove_attachments
 from app.services.competitors import link_competitors, list_competitors, unlink_competitors
 from app.services.research_reopen_service import ReopenNotAllowed, ResearchReopenService
 from app.models.research_reopening import ResearchReopening
@@ -415,7 +416,8 @@ def delete_company(company_id):
         # Delete decision journal entries that reference this company
         DecisionJournal.query.filter_by(company_id=company_id).delete()
 
-        # Delete journal entries that reference this company
+        # Delete journal entries that reference this company, with their attachments
+        attached_files = remove_attachments(JournalEntry.company_id == company_id)
         JournalEntry.query.filter_by(company_id=company_id).delete()
 
         # Delete learning notes that reference this company
@@ -429,6 +431,7 @@ def delete_company(company_id):
 
         # Commit the deletions of related records first
         db.session.commit()
+        delete_files(attached_files)
 
         # Phase 2: Delete the company itself
         # This will now also delete its research sessions, documents, and favorite entries due to cascade settings

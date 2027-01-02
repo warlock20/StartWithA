@@ -40,6 +40,7 @@ from app.services.findings import (
     FINDING_TYPES, MUST_EXIT, LastExitRuleError, add_finding, assert_can_remove_must_exit,
     delete_finding, mark_reviewed, normalize_finding_type, replace_must_exit, signal_suggestions,
 )
+from app.services.journal_attachments import delete_files, remove_attachments
 
 logger = logging.getLogger(__name__)
 
@@ -774,8 +775,10 @@ def api_delete_finding(company_id, entry_id):
     except LastExitRuleError as e:
         return _last_exit_rule_error(e)
 
+    attached_files = remove_attachments(JournalEntry.id == entry.id)
     delete_finding(entry)
     db.session.commit()
+    delete_files(attached_files)
     return jsonify({'success': True})
 
 

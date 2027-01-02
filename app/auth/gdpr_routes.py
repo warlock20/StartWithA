@@ -32,6 +32,7 @@ from app import db, limiter
 from app.auth import auth_bp
 from app.constants import RATELIMIT_AUTH
 from app.models import CorporateAction, ExitRuleTrigger, ResearchEffectivenessDismissal, UserMonitorSetting
+from app.services.journal_attachments import delete_files, remove_attachments
 from app.utils.time_utils import now_utc
 from app.utils.response_utils import serialize_model_to_dict
 from app.utils.db_utils import safe_db_transaction
@@ -250,7 +251,7 @@ def delete_account():
             ResearchTemplate, ResearchProject, WorkSession,
             ResearchMetrics, ResearchLog, FreeResearchQuestion, ResearchSettings,
             Sector, SectorAnalysis,
-            DecisionJournal, JournalEntry, JournalAttachment, ThesisEvolution,
+            DecisionJournal, JournalEntry, ThesisEvolution,
             LearningNote, JournalTemplate, InvestmentPostMortem,
             PatternRecognition, EntryLabel,
             Transaction, PortfolioPosition,
@@ -285,9 +286,7 @@ def delete_account():
             EntryLabel.query.filter_by(user_id=user_id).delete()
 
             # Journal entries (with attachments)
-            journal_entries = JournalEntry.query.filter_by(user_id=user_id).all()
-            for entry in journal_entries:
-                JournalAttachment.query.filter_by(journal_entry_id=entry.id).delete()
+            attached_files = remove_attachments(JournalEntry.user_id == user_id)
             JournalEntry.query.filter_by(user_id=user_id).delete()
             DecisionJournal.query.filter_by(user_id=user_id).delete()
 
@@ -362,6 +361,8 @@ def delete_account():
             user = User.query.get(user_id)
             if user:
                 db.session.delete(user)
+
+        delete_files(attached_files)
 
         # Log out the now-deleted user
         logout_user()

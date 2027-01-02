@@ -40,6 +40,7 @@ from app.utils.decorators import json_errors, require_feature
 from app.services.currency_service import CurrencyService
 from app.services.company_state import company_state
 from app.services.duplicate_detection import DuplicateDetectionService
+from app.services.journal_attachments import delete_files, remove_attachments
 from app.services.kill_checklist_analytics import KillChecklistAnalytics, SuggestionEngine
 from app.ideas import ideas_bp
 from app.sectors.routes import initialize_default_sections
@@ -926,7 +927,8 @@ def delete_idea(idea_id):
         # Delete research logs that reference this idea
         ResearchLog.query.filter_by(idea_id=idea_id).delete()
 
-        # Delete journal entries that reference this idea
+        # Delete journal entries that reference this idea, with their attachments
+        attached_files = remove_attachments(JournalEntry.idea_id == idea_id)
         JournalEntry.query.filter_by(idea_id=idea_id).delete()
 
         # Update research projects to remove idea reference (don't delete projects)
@@ -935,6 +937,7 @@ def delete_idea(idea_id):
         # Now delete the idea (KillSession will cascade delete automatically)
         db.session.delete(idea)
         db.session.commit()
+        delete_files(attached_files)
         flash(f'"{idea.name}" deleted permanently', 'info')
     except Exception:
         current_app.logger.exception('Error deleting idea')
