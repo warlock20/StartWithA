@@ -112,6 +112,16 @@ def test_gemini_400_for_an_invalid_key(exc):
     assert failure_message(exc) == ADMIN_ACTION_NEEDED
 
 
+@pytest.mark.parametrize('text', [
+    'The supported API model names are deepseek-flash or deepseek-v4-pro, but you passed deepseek-chat.',
+    'Model Not Exist',
+])
+def test_deepseek_400_for_an_unknown_model(text):
+    exc = sdk_error(openai, DEEPSEEK_URL, 400, f"Error code: 400 - {{'error': {{'message': '{text}'}}}}")
+    assert failure_message(exc, is_admin=True) == MODEL.format('DeepSeek')
+    assert failure_message(exc) == MODEL_USER
+
+
 @pytest.mark.parametrize('exc, provider', [
     (gemini_error(429, 'RESOURCE_EXHAUSTED', 'Your project has exceeded its monthly spending cap.'), 'Gemini'),
     (gemini_error(429, 'RESOURCE_EXHAUSTED', 'Your billing account has exceeded its monthly spending cap.'),
@@ -136,7 +146,8 @@ def test_spending_limits_are_not_ordinary_rate_limits(exc, provider):
     (anthropic.APITimeoutError(request=httpx.Request('POST', CLAUDE_URL)), TIMEOUT),
     (anthropic.APIConnectionError(request=httpx.Request('POST', CLAUDE_URL)), UNAVAILABLE),
     (openai.APIConnectionError(request=httpx.Request('POST', DEEPSEEK_URL)), UNAVAILABLE),
-    (sdk_error(openai, DEEPSEEK_URL, 404), MODEL.format('DeepSeek')),
+    (sdk_error(openai, DEEPSEEK_URL, 400), OTHER),
+    (sdk_error(openai, OPENAI_URL, 404), MODEL.format('OpenAI')),
     (sdk_error(openai, DEEPSEEK_URL, 402), BILLING.format('DeepSeek')),
     (sdk_error(openai, DEEPSEEK_URL, 403), ACCESS.format('DeepSeek')),
     (sdk_error(openai, DEEPSEEK_URL, 429), RATE_LIMIT),

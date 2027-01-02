@@ -59,8 +59,9 @@ _TIMEOUT_CLASSES = {'TimeoutException', 'APITimeoutError'}  # httpx; anthropic a
 # Checked after the timeouts, which are subclasses of these.
 _CONNECTION_CLASSES = {'TransportError', 'APIConnectionError'}
 
-# Causes some providers report under a 400 or 429 instead of 401 or 402.
+# Causes some providers report under a 400 or 429 instead of 401, 402 or 404.
 _API_KEY_MARKERS = ('api_key_invalid', 'api key not valid')  # Gemini 400
+_MODEL_MARKERS = ('supported api model names are', 'model not exist')  # DeepSeek 400 (second one unconfirmed)
 _BILLING_MARKERS = (
     'prepayment credits are depleted',  # Gemini
     'credit balance is too low',        # Claude 400
@@ -111,6 +112,8 @@ def _kind(exc):
         text = str(exc).lower()
         if any(marker in text for marker in _API_KEY_MARKERS):
             return 'api_key'
+        if any(marker in text for marker in _MODEL_MARKERS):
+            return 'model'
         if any(marker in text for marker in _BILLING_MARKERS):
             return 'billing'
         if any(marker in text for marker in _SPEND_LIMIT_MARKERS):
