@@ -31,12 +31,14 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')
 
 from app.services.ai import ai_service
 from app.services.ai.providers import claude as claude_module
+from app.services.ai.providers import deepseek as deepseek_module
 from app.services.ai.providers.base import AIProvider
 from app.services.ai.providers.claude import ClaudeProvider
 from app.services.ai.providers.deepseek import DeepseekProvider
 from app.services.ai.providers.gemini import GeminiProvider
+from app.services.ai.providers.time_limit import http_client
 from app.services.ai.tool_calling import (
-    ToolSpec, ToolCall, ToolResult, TurnResult, ToolLoopResult, run_tool_loop,
+    AnswerCutOff, ToolSpec, ToolCall, ToolResult, TurnResult, ToolLoopResult, run_tool_loop,
 )
 from app.services.argos.tools import ToolExecutor
 
@@ -181,9 +183,8 @@ def test_claude_refuses_google_search(monkeypatch):
 
 def _claude_provider_over_http(monkeypatch, handle):
     """A ClaudeProvider on the real anthropic SDK, with HTTP answered by `handle`."""
-    http_client = claude_module._http_client
-    monkeypatch.setattr(claude_module, '_http_client',
-                        lambda: http_client(transport=httpx.MockTransport(handle)))
+    monkeypatch.setattr(claude_module, 'http_client',
+                        lambda sdk: http_client(sdk, transport=httpx.MockTransport(handle)))
     monkeypatch.setattr(claude_module.get_ai_config(), 'claude_api_key', 'test')
     monkeypatch.setattr(claude_module, '_anthropic_available', True)
     return ClaudeProvider()
@@ -226,6 +227,38 @@ def test_claude_still_retries_a_lost_connection(monkeypatch):
     provider = _claude_provider_over_http(monkeypatch, handle)
     assert provider.generate_turn([{'role': 'user', 'content': 'q'}], []).text == 'ok'
     assert len(requests) == 2
+
+
+class _OutOfTimeTransport:
+    """Hits the time limit on the first request. Works with httpx and httpx2, which
+    the openai SDK uses depending on its version."""
+
+    def __init__(self):
+        self.requests = 0
+
+    def handle_request(self, request):
+        self.requests += 1
+        raise SoftTimeLimitExceeded()
+
+    def close(self):
+        pass
+
+
+@pytest.mark.usefixtures('app_context')
+@pytest.mark.parametrize('ask', [
+    lambda p: p.generate_turn([{'role': 'user', 'content': 'q'}], []),
+    lambda p: p.generate_text('q'),
+    lambda p: p.generate_json('q'),
+], ids=['generate_turn', 'generate_text', 'generate_json'])
+def test_time_limit_stops_a_deepseek_request(monkeypatch, ask):
+    """Some openai versions send the request again, as the anthropic SDK does."""
+    transport = _OutOfTimeTransport()
+    monkeypatch.setattr(deepseek_module, 'http_client', lambda sdk: http_client(sdk, transport=transport))
+    monkeypatch.setattr(deepseek_module.get_ai_config(), 'deepseek_api_key', 'test')
+    provider = DeepseekProvider()
+    with pytest.raises(SoftTimeLimitExceeded):
+        ask(provider)
+    assert transport.requests == 1
 
 
 def test_time_limit_during_a_tool_ends_the_answer(monkeypatch):
@@ -356,6 +389,22 @@ def test_deepseek_leaves_room_for_reasoning(asked, sent):
     provider, requests = _deepseek_provider([({'content': 'ok'}, 'stop')])
     provider.generate_turn([{'role': 'user', 'content': 'q'}], [_PING], max_tokens=asked)
     assert requests[0]['max_tokens'] == sent
+
+
+@pytest.mark.usefixtures('app_context')
+@pytest.mark.parametrize('reason', ['length', 'content_filter', 'insufficient_system_resource'])
+def test_deepseek_cut_off_answer_says_so(reason):
+    provider, _ = _deepseek_provider([({'content': 'half an ans'}, reason)])
+    text = run_tool_loop(provider, [{'role': 'user', 'content': 'q'}], [], None).text
+    assert text.startswith('half an ans\n')
+    assert 'cut off' in text
+
+
+@pytest.mark.usefixtures('app_context')
+def test_deepseek_cut_off_before_any_answer_is_an_error():
+    provider, _ = _deepseek_provider([({'content': None, 'reasoning_content': 'hm'}, 'length')])
+    with pytest.raises(AnswerCutOff):
+        run_tool_loop(provider, [{'role': 'user', 'content': 'q'}], [], None)
 
 
 @pytest.mark.usefixtures('app_context')

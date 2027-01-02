@@ -40,12 +40,10 @@ Usage:
 
 import json
 import logging
-from contextlib import contextmanager
 from typing import Dict, List, Optional, Any
 
-from celery.exceptions import SoftTimeLimitExceeded
-
 from .base import AIProvider, strip_code_fences
+from .time_limit import http_client, stop_at_time_limit
 from ..config import get_ai_config, AIModel, AIProvider as AIProviderEnum
 from ..prompt_service import get_intelligence_prompt
 from ..analytics import log_prompt_usage
@@ -60,39 +58,6 @@ logger = logging.getLogger(__name__)
 
 _anthropic_available = False
 _anthropic = None
-
-
-class _TimeLimitReached(BaseException):
-    """Carries SoftTimeLimitExceeded out of the anthropic SDK.
-
-    The SDK treats any Exception raised while sending as a lost connection and sends
-    the request again, so a task would run on past its time limit. It lets a
-    BaseException through. Never leaves this module: see _stop_at_time_limit.
-    """
-
-
-class _TimeLimitMixin:
-    """httpx client whose requests end when the Celery task's soft time limit hits."""
-
-    def send(self, *args, **kwargs):
-        try:
-            return super().send(*args, **kwargs)
-        except SoftTimeLimitExceeded as e:
-            raise _TimeLimitReached from e
-
-
-def _http_client(**kwargs):
-    """The SDK's default HTTP client, plus _TimeLimitMixin."""
-    return type('TimeLimitHttpxClient', (_TimeLimitMixin, _anthropic.DefaultHttpxClient), {})(**kwargs)
-
-
-@contextmanager
-def _stop_at_time_limit():
-    """Wrap every SDK request in this, so that callers see SoftTimeLimitExceeded."""
-    try:
-        yield
-    except _TimeLimitReached as e:
-        raise e.__cause__
 
 
 def _initialize_anthropic():
@@ -180,7 +145,7 @@ class ClaudeProvider(AIProvider):
         if _anthropic_available and self._config.claude_api_key:
             try:
                 self._client = _anthropic.Anthropic(
-                    api_key=self._config.claude_api_key, http_client=_http_client())
+                    api_key=self._config.claude_api_key, http_client=http_client(_anthropic))
                 logger.debug(f"ClaudeProvider created with model: {self._model_enum.model_id}")
             except Exception as e:
                 logger.error(f"Failed to create Claude client: {e}")
@@ -266,7 +231,7 @@ class ClaudeProvider(AIProvider):
             if stop_sequences is not None:
                 create_params["stop_sequences"] = stop_sequences
 
-            with _stop_at_time_limit():
+            with stop_at_time_limit():
                 message = self._client.messages.create(**create_params)
 
             # Extract token usage from response
@@ -362,7 +327,7 @@ class ClaudeProvider(AIProvider):
                 'input_schema': t.parameters,
             } for t in tools]
 
-        with _stop_at_time_limit():
+        with stop_at_time_limit():
             response = self._client.messages.create(**create_params)
 
         calls, text = [], None
@@ -380,7 +345,7 @@ class ClaudeProvider(AIProvider):
         Streams (long inputs, server tools) and returns the final message as a plain dict,
         so callers never depend on SDK block classes that differ between versions.
         """
-        with _stop_at_time_limit(), self._client.messages.stream(**params) as stream:
+        with stop_at_time_limit(), self._client.messages.stream(**params) as stream:
             message = stream.get_final_message()
         return message.model_dump(mode='json', exclude_none=True)
 

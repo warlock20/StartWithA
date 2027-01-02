@@ -36,6 +36,7 @@ import logging
 from typing import Dict, List, Optional, Any
 
 from .base import AIProvider, strip_code_fences
+from .time_limit import http_client, stop_at_time_limit
 from ..config import get_ai_config, AIModel, AIProvider as AIProviderEnum
 from ..analytics import log_prompt_usage
 from app.utils.time_utils import now_utc
@@ -129,6 +130,7 @@ class DeepseekProvider(AIProvider):
                 self._client = _openai_module.OpenAI(
                     api_key=self._config.deepseek_api_key,
                     base_url=DEEPSEEK_BASE_URL,
+                    http_client=http_client(_openai_module),
                 )
                 logger.debug(f"DeepseekProvider created with model: {self._model_enum.model_id}")
             except Exception as e:
@@ -218,7 +220,8 @@ class DeepseekProvider(AIProvider):
             if stop_sequences:
                 create_params["stop"] = stop_sequences
 
-            response = self._client.chat.completions.create(**create_params)
+            with stop_at_time_limit():
+                response = self._client.chat.completions.create(**create_params)
 
             # Extract usage
             if response.usage:
@@ -338,14 +341,18 @@ class DeepseekProvider(AIProvider):
                 },
             } for t in tools]
 
-        response = self._client.chat.completions.create(**create_params)
+        with stop_at_time_limit():
+            response = self._client.chat.completions.create(**create_params)
         if not response.choices:
             raise ValueError("Empty response from DeepSeek")
 
         choice = response.choices[0]
-        if choice.finish_reason == 'length':
-            logger.warning(
-                f"DeepSeek turn hit max_tokens={max_tokens} (reasoning counts towards it)")
+        # Anything else ended the turn early: 'length' (max_tokens, which reasoning counts
+        # towards), 'content_filter' or 'insufficient_system_resource'.
+        cut_off = choice.finish_reason not in ('stop', 'tool_calls')
+        if cut_off:
+            logger.warning(f"DeepSeek turn was cut off: finish_reason={choice.finish_reason}, "
+                           f"max_tokens={max_tokens}")
 
         message = choice.message
         raw = {
@@ -365,7 +372,7 @@ class DeepseekProvider(AIProvider):
                 'function': {'name': name,
                              'arguments': '{}' if error else call.function.arguments or '{}'},
             })
-        return TurnResult(text=message.content, tool_calls=calls, raw=raw)
+        return TurnResult(text=message.content, tool_calls=calls, raw=raw, cut_off=cut_off)
 
     def generate_json(
         self,
@@ -427,7 +434,8 @@ IMPORTANT: Respond ONLY with valid JSON. No markdown code blocks, no explanation
             if top_p is not None:
                 create_params["top_p"] = top_p
 
-            response = self._client.chat.completions.create(**create_params)
+            with stop_at_time_limit():
+                response = self._client.chat.completions.create(**create_params)
 
             # Extract usage
             if response.usage:
